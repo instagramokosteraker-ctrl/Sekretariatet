@@ -2267,6 +2267,23 @@ export default function App() {
     if (activeEventId === eventId) {
       setCompetition((current) => ({ ...current, ...savedPatch }));
     }
+    if (Object.prototype.hasOwnProperty.call(patch, 'seriesName')) {
+      try {
+        const cloudSnapshot = await loadFullSeasonFromFirestore({
+          includeRunnerDb: false,
+        });
+        if (!cloudSnapshot) {
+          throw new Error('Serietabellen kunde inte läsas in efter ändringen.');
+        }
+        setSeriesStandings(cloudSnapshot.seriesStandings ?? []);
+      } catch (error) {
+        const details =
+          error instanceof Error ? error.message : 'Okänt fel vid inläsning.';
+        throw new Error(
+          `Tävlingen sparades, men serietabellen kunde inte uppdateras: ${details}`
+        );
+      }
+    }
   };
 
   const updateActiveCompetitorRentalFields = async (
