@@ -510,24 +510,38 @@ export function SplitsAnalysisTable({
                 <div className="overflow-x-auto">
                   <table className="w-max min-w-full table-fixed text-left border-collapse text-xs">
                     <colgroup>
-                      <col style={{ width: '2.5rem' }} />
-                      <col style={{ width: '14rem' }} />
-                      <col style={{ width: '6.5rem' }} />
+                      <col
+                        className={detailedView ? 'w-10' : 'w-8 sm:w-10'}
+                      />
+                      <col
+                        className={
+                          detailedView ? 'w-56' : 'w-[9rem] sm:w-56'
+                        }
+                      />
+                      <col
+                        className={
+                          detailedView ? 'w-[6.5rem]' : 'w-[5.25rem] sm:w-[6.5rem]'
+                        }
+                      />
                       {Array.from({ length: maxVisibleLegColumnCount }, (_, index) => (
-                        <col key={`leg-${index}`} style={{ width: '6rem' }} />
+                        <col key={`leg-${index}`} className="w-24" />
                       ))}
-                      <col style={{ width: '6.5rem' }} />
+                      <col
+                        className={
+                          detailedView ? 'w-[6.5rem]' : 'w-[5.25rem] sm:w-[6.5rem]'
+                        }
+                      />
                       {detailedView && (
                         <>
-                          <col style={{ width: '6rem' }} />
+                          <col className="w-24" />
                           {isRogaining ? (
                             <>
-                              <col style={{ width: '5rem' }} />
-                              <col style={{ width: '6rem' }} />
-                              <col style={{ width: '5rem' }} />
+                              <col className="w-20" />
+                              <col className="w-24" />
+                              <col className="w-20" />
                             </>
                           ) : (
-                            <col style={{ width: '6rem' }} />
+                            <col className="w-24" />
                           )}
                         </>
                       )}
