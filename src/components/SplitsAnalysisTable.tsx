@@ -71,8 +71,12 @@ interface SplitsAnalysisTableProps {
   competitors: CompetitorWithEffectiveStatus[];
   selectedClassId: string;
   onSelectClassId: (id: string) => void;
+  classFilterExtra?: React.ReactNode;
   onSelectClub?: (clubName: string) => void;
   onInspectRunner?: (runner: CompetitorWithEffectiveStatus) => void;
+  detailedView?: boolean;
+  onDetailedViewChange?: (value: boolean) => void;
+  showViewModeControls?: boolean;
   liveUpdates?: boolean;
   liveUpdateScope?: string;
   radioControls?: Pick<
@@ -88,20 +92,37 @@ export function SplitsAnalysisTable({
   competitors,
   selectedClassId,
   onSelectClassId,
+  classFilterExtra,
   onSelectClub,
   onInspectRunner,
+  detailedView: controlledDetailedView,
+  onDetailedViewChange,
+  showViewModeControls = true,
   liveUpdates = false,
   liveUpdateScope,
   radioControls = [],
 }: SplitsAnalysisTableProps) {
-  const [detailedView, setDetailedView] = useState(false);
+  const [localDetailedView, setLocalDetailedView] = useState(false);
+  const detailedView = controlledDetailedView ?? localDetailedView;
   const [sortByClass, setSortByClass] = useState<Record<string, ResultSortMode>>({});
+  const previousDetailedViewRef = useRef(detailedView);
   const [expandedRunnerId, setExpandedRunnerId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const previousCompetitorsRef = useRef<Map<string, string>>(new Map());
   const updatedCompetitorsRef = useRef<Map<string, number>>(new Map());
   const liveScopeRef = useRef(liveUpdateScope);
   const hasCompetitorBaselineRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      controlledDetailedView !== undefined &&
+      previousDetailedViewRef.current &&
+      !detailedView
+    ) {
+      setSortByClass({});
+    }
+    previousDetailedViewRef.current = detailedView;
+  }, [controlledDetailedView, detailedView]);
 
   useEffect(() => {
     if (!liveUpdates) return;
@@ -203,6 +224,11 @@ export function SplitsAnalysisTable({
         ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
     }`;
+  const changeDetailedView = (value: boolean) => {
+    if (controlledDetailedView === undefined) setLocalDetailedView(value);
+    onDetailedViewChange?.(value);
+    if (!value) setSortByClass({});
+  };
   const hasCustomSort = Object.values(sortByClass).some(
     (mode) => mode.kind !== 'default'
   );
@@ -211,61 +237,63 @@ export function SplitsAnalysisTable({
     <div className="space-y-3">
       {/* Filter & Analysis Mode Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit">
-          <button
-            type="button"
-            onClick={() => onSelectClassId('ALL')}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              selectedClassId === 'ALL'
-                ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            Alla klasser
-          </button>
-          {classes.map((cls) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit">
             <button
-              key={cls.id}
               type="button"
-              onClick={() => onSelectClassId(cls.id)}
+              onClick={() => onSelectClassId('ALL')}
               className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                selectedClassId === cls.id
+                selectedClassId === 'ALL'
                   ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              {cls.name}
+              Alla klasser
             </button>
-          ))}
+            {classes.map((cls) => (
+              <button
+                key={cls.id}
+                type="button"
+                onClick={() => onSelectClassId(cls.id)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  selectedClassId === cls.id
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {cls.name}
+              </button>
+            ))}
+          </div>
+          {classFilterExtra}
         </div>
         <div className="flex items-center gap-2">
-          <div
-            className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit"
-            role="tablist"
-            aria-label="Resultatvy"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!detailedView}
-              onClick={() => {
-                setDetailedView(false);
-                setSortByClass({});
-              }}
-              className={viewTabClass(!detailedView)}
+          {showViewModeControls && (
+            <div
+              className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit"
+              role="tablist"
+              aria-label="Resultatvy"
             >
-              Förenklad vy
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={detailedView}
-              onClick={() => setDetailedView(true)}
-              className={viewTabClass(detailedView)}
-            >
-              Sträcka & bom
-            </button>
-          </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!detailedView}
+                onClick={() => changeDetailedView(false)}
+                className={viewTabClass(!detailedView)}
+              >
+                Förenklad vy
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailedView}
+                onClick={() => changeDetailedView(true)}
+                className={viewTabClass(detailedView)}
+              >
+                Sträcka & bom
+              </button>
+            </div>
+          )}
           {hasCustomSort && (
             <button
               type="button"

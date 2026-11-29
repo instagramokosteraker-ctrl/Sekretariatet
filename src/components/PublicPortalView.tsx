@@ -7,6 +7,7 @@ import {
   Sun,
   Trophy,
   Wrench,
+  X,
 } from 'lucide-react';
 import type {
   ClubSettings,
@@ -96,8 +97,34 @@ export function PublicPortalView({
 
   const [activeTab, setActiveTab] = useState<PublicEventTab>(publicTab);
   const [resultsGrouping, setResultsGrouping] = useState<'CLASS' | 'CLUB'>('CLASS');
+  const [detailedResultsView, setDetailedResultsView] = useState(false);
   const [selectedClassId, setSelectedClassId] = useState<string>('ALL');
   const [selectedClubName, setSelectedClubName] = useState<string | null>(null);
+  const [selectedClubTabs, setSelectedClubTabs] = useState<string[]>([]);
+
+  const selectClub = (clubName: string) => {
+    const normalizedName = clubName.trim();
+    if (!normalizedName) return;
+    setSelectedClubTabs((tabs) =>
+      tabs.includes(normalizedName) ? tabs : [...tabs, normalizedName]
+    );
+    setSelectedClubName(normalizedName);
+  };
+
+  const closeClubTab = (clubName: string) => {
+    const remainingTabs = selectedClubTabs.filter((tab) => tab !== clubName);
+    setSelectedClubTabs(remainingTabs);
+    setSelectedClubName((selected) =>
+      selected === clubName
+        ? remainingTabs[remainingTabs.length - 1] ?? null
+        : selected
+    );
+  };
+
+  const clearClubTabs = () => {
+    setSelectedClubTabs([]);
+    setSelectedClubName(null);
+  };
 
   // Runner detail inline panel
   const [inspectedRunner, setInspectedRunner] = useState<Competitor | null>(null);
@@ -196,6 +223,7 @@ export function PublicPortalView({
 
   useEffect(() => {
     setLoading(true);
+    setSelectedClubTabs([]);
     setSelectedClubName(null);
     void loadData();
   }, [loadData]);
@@ -338,6 +366,47 @@ export function PublicPortalView({
         )
       : effectiveCompetitors;
   }, [effectiveCompetitors, raceData, selectedClubName]);
+
+  const clubFilterTabs = selectedClubTabs.length > 0 && (
+    <div
+      className="flex flex-wrap items-center gap-1"
+      role="tablist"
+      aria-label="Valda klubbar"
+    >
+      {selectedClubTabs.map((clubName) => {
+        const isSelected = selectedClubName === clubName;
+        return (
+          <div
+            key={clubName}
+            className={`inline-flex items-center rounded-md border text-xs ${
+              isSelected
+                ? 'border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
+                : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
+            }`}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => setSelectedClubName(clubName)}
+              className="px-2 py-1 font-medium whitespace-nowrap"
+            >
+              {clubName}
+            </button>
+            <button
+              type="button"
+              aria-label={`Stäng klubbfliken ${clubName}`}
+              title={`Stäng ${clubName}`}
+              onClick={() => closeClubTab(clubName)}
+              className="mr-1 rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
 
   // ============================================================================
   // VIEW A: SEASON OVERVIEW (/publik)
@@ -750,16 +819,14 @@ export function PublicPortalView({
                 </div>
               )}
 
-              {(activeTab === 'RESULTS' || activeTab === 'STARTLIST') &&
-                selectedClubName && (
+              {activeTab === 'STARTLIST' && selectedClubName && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
                     <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {activeTab === 'STARTLIST' ? 'Klubb-startlista' : 'Klubb-resultatlista'}:{' '}
-                      {selectedClubName}
+                      Klubb-startlista: {selectedClubName}
                     </h2>
                     <button
                       type="button"
-                      onClick={() => setSelectedClubName(null)}
+                      onClick={clearClubTabs}
                       className="text-xs font-semibold text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"
                     >
                       Visa alla klubbar
@@ -770,10 +837,46 @@ export function PublicPortalView({
               {/* Results Grouping Bar */}
               {activeTab === 'RESULTS' && (
                 <div className="flex items-center justify-end gap-2">
+                  {resultsGrouping === 'CLASS' && (
+                    <div
+                      className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit"
+                      role="tablist"
+                      aria-label="Resultatvy"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={!detailedResultsView}
+                        onClick={() => setDetailedResultsView(false)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          !detailedResultsView
+                            ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Förenklad vy
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={detailedResultsView}
+                        onClick={() => setDetailedResultsView(true)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          detailedResultsView
+                            ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Sträcka & bom
+                      </button>
+                    </div>
+                  )}
                   <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md text-xs">
                     <button
                       type="button"
-                      onClick={() => setResultsGrouping('CLASS')}
+                      onClick={() => {
+                        setResultsGrouping('CLASS');
+                      }}
                       className={`px-2.5 py-1 rounded whitespace-nowrap shrink-0 transition-colors ${
                         resultsGrouping === 'CLASS'
                           ? 'bg-white dark:bg-slate-950 font-medium text-slate-900 dark:text-slate-100 shadow-xs'
@@ -784,7 +887,10 @@ export function PublicPortalView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setResultsGrouping('CLUB')}
+                      onClick={() => {
+                        setResultsGrouping('CLUB');
+                        setDetailedResultsView(false);
+                      }}
                       className={`px-2.5 py-1 rounded whitespace-nowrap shrink-0 transition-colors ${
                         resultsGrouping === 'CLUB'
                           ? 'bg-white dark:bg-slate-950 font-medium text-slate-900 dark:text-slate-100 shadow-xs'
@@ -813,6 +919,9 @@ export function PublicPortalView({
                     competitionDate={raceData.competition.date}
                     radioControls={raceData.radioControls}
                     selectedClassId={selectedClassId}
+                    detailedView={detailedResultsView}
+                    onDetailedViewChange={setDetailedResultsView}
+                    showViewModeControls={false}
                     onSelectClassId={(id) => {
                       setSelectedClassId(id);
                       const selectedClass = raceData.classes.find(
@@ -829,7 +938,10 @@ export function PublicPortalView({
                         activeTab
                       );
                     }}
-                    onSelectClub={setSelectedClubName}
+                    classFilterExtra={
+                      resultsGrouping === 'CLASS' ? clubFilterTabs : undefined
+                    }
+                    onSelectClub={selectClub}
                     liveUpdates
                     liveUpdateScope={raceData.competition.id}
                   />
@@ -849,7 +961,7 @@ export function PublicPortalView({
                             <h3 className="text-xs font-semibold">
                               <button
                                 type="button"
-                                onClick={() => setSelectedClubName(clubName)}
+                                onClick={() => selectClub(clubName)}
                                 className="text-left text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"
                               >
                                 {clubName}
@@ -995,7 +1107,7 @@ export function PublicPortalView({
                                         {r.club.trim() ? (
                                           <button
                                             type="button"
-                                            onClick={() => setSelectedClubName(r.club.trim())}
+                                            onClick={() => selectClub(r.club.trim())}
                                             className="block text-[11px] text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100 text-left"
                                           >
                                             {r.club}
