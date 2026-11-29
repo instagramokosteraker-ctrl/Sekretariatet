@@ -73,6 +73,13 @@ export function getLivePassageProgress(
   nowMs: number,
   competitionDate?: string
 ): LivePassageProgress {
+  const actualStartTimeSec =
+    Number.isInteger(competitor.startTimeSec) &&
+    competitor.startTimeSec !== null &&
+    competitor.startTimeSec >= 0 &&
+    competitor.startTimeSec < SECONDS_PER_DAY
+      ? competitor.startTimeSec
+      : competitor.allocatedStartSec;
   const passedControlCodes = new Set(
     competitor.radioSplits.map((split) => split.controlCode)
   );
@@ -92,7 +99,7 @@ export function getLivePassageProgress(
       passedControlCodes.has(controlCode)
     ).length,
     projectedPassageTimeSec: getProjectedPassageTimeSec(
-      competitor.startTimeSec ?? competitor.allocatedStartSec,
+      actualStartTimeSec,
       nowMs,
       competitionDate
     ),

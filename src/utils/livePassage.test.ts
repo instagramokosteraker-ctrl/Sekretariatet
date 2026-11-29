@@ -45,6 +45,20 @@ function competitor(
 }
 
 describe('live passage projection', () => {
+  it('falls back to allocated start when startTimeSec is unset', () => {
+    expect(
+      getLivePassageProgress(
+        {
+          ...competitor(),
+          startTimeSec: -1,
+          allocatedStartSec: START - 60,
+        },
+        [137, 45],
+        NOW
+      ).projectedPassageTimeSec
+    ).toBe(32 * 60 + 35);
+  });
+
   it('uses elapsed time across competition dates, not only clock-of-day', () => {
     const start = 17 * 60 * 60 + 34 * 60;
     const now = Date.parse('2026-11-29T17:31:00+01:00');
