@@ -131,12 +131,12 @@ export function calculateSeriesStandings(
         const classCompetitors = event.competitors.filter(
           (competitor) => competitor.classId === compClass.id
         );
-        const startedCompetitors = classCompetitors.filter((competitor) =>
-          ['IN_FOREST', 'PRELIMINARY_FIN', 'OK', 'MP', 'DNF'].includes(competitor.status)
+        const completedCompetitors = classCompetitors.filter((competitor) =>
+          ['PRELIMINARY_FIN', 'OK', 'MP', 'DNF'].includes(competitor.status)
         );
-        if (startedCompetitors.length === 0) continue;
+        if (completedCompetitors.length === 0) continue;
 
-        const okCompetitors = startedCompetitors
+        const okCompetitors = completedCompetitors
           .filter(
             (competitor) => competitor.status === 'OK' && competitor.runningTimeSec !== null
           )
@@ -178,7 +178,7 @@ export function calculateSeriesStandings(
           });
         });
 
-        for (const runner of startedCompetitors) {
+        for (const runner of completedCompetitors) {
           const result = pointsByRunnerId.get(runner.id);
           const points =
             config.model === 'PARTICIPATION'
