@@ -970,8 +970,7 @@ export function PublicPortalView({
                               <thead>
                                 <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-950/30">
                                   <th className="py-2 pl-3 pr-2 w-16 font-mono">Nr-lapp</th>
-                                  <th className="py-2 px-2.5">Namn</th>
-                                  <th className="py-2 px-2.5">Klubb</th>
+                                  <th className="py-2 px-2.5">Namn / Klubb</th>
                                   <th className="py-2 pl-2.5 pr-3 text-right font-mono w-24">Starttid</th>
                                 </tr>
                               </thead>
@@ -982,24 +981,29 @@ export function PublicPortalView({
                                       ? formatSecondsAsClock(r.allocatedStartSec)
                                       : 'Fri';
                                   return (
-                                    <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                                    <tr
+                                      key={r.id}
+                                      className="odd:bg-white even:bg-slate-100 hover:bg-slate-200/80 dark:odd:bg-slate-900 dark:even:bg-slate-800 dark:hover:bg-slate-700/70"
+                                    >
                                       <td className="py-1.5 pl-3 pr-2 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                                         {r.bib ?? '—'}
                                       </td>
-                                      <td className="py-1.5 px-2.5 font-medium text-slate-900 dark:text-slate-100">
-                                        {r.fullName}
-                                      </td>
-                                      <td className="py-1.5 px-2.5 text-slate-600 dark:text-slate-400">
+                                      <td className="py-1.5 px-2.5">
+                                        <div className="font-medium text-slate-900 dark:text-slate-100">
+                                          {r.fullName}
+                                        </div>
                                         {r.club.trim() ? (
                                           <button
                                             type="button"
                                             onClick={() => setSelectedClubName(r.club.trim())}
-                                            className="text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100 text-left"
+                                            className="block text-[11px] text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100 text-left"
                                           >
                                             {r.club}
                                           </button>
                                         ) : (
-                                          'Klubblös'
+                                          <span className="block text-[11px] text-slate-400">
+                                            Klubblös
+                                          </span>
                                         )}
                                       </td>
                                       <td className="py-1.5 pl-2.5 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
