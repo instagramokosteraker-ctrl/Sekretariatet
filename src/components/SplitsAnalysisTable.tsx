@@ -148,6 +148,36 @@ export function SplitsAnalysisTable({
         : classes.filter((c) => c.id === selectedClassId),
     [classes, selectedClassId]
   );
+  const maxVisibleLegColumnCount = visibleClasses.reduce((maxCount, cls) => {
+    if (cls.classFormat === 'ROGAINING' || cls.classFormat === 'FORKED') {
+      return maxCount;
+    }
+    const course = courses.find((item) => item.id === cls.courseId);
+    if (!course) return maxCount;
+    if (detailedView) return Math.max(maxCount, course.controls.length);
+
+    const classCompetitors = competitors.filter(
+      (competitor) => competitor.classId === cls.id
+    );
+    const visibleRadioCodes = new Set([
+      ...radioControls
+        .filter(
+          (station) =>
+            station.active &&
+            (station.stationFunction === 'RADIO' ||
+              station.stationFunction === 'PREWARNING') &&
+            course.controls.includes(station.stationCode)
+        )
+        .map((station) => station.stationCode),
+      ...classCompetitors.flatMap((competitor) =>
+        competitor.radioSplits.map((split) => split.controlCode)
+      ),
+    ]);
+    return Math.max(
+      maxCount,
+      course.controls.filter((code) => visibleRadioCodes.has(code)).length
+    );
+  }, 0);
 
   const toggleClassSort = (classId: string, nextMode: ResultSortMode) => {
     setSortByClass((prev) => {
@@ -478,17 +508,35 @@ export function SplitsAnalysisTable({
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table
-                    className="w-full table-auto text-left border-collapse text-xs"
-                  >
+                  <table className="w-max min-w-full table-fixed text-left border-collapse text-xs">
+                    <colgroup>
+                      <col style={{ width: '2.5rem' }} />
+                      <col style={{ width: '14rem' }} />
+                      <col style={{ width: '6.5rem' }} />
+                      {Array.from({ length: maxVisibleLegColumnCount }, (_, index) => (
+                        <col key={`leg-${index}`} style={{ width: '6rem' }} />
+                      ))}
+                      <col style={{ width: '6.5rem' }} />
+                      {detailedView && (
+                        <>
+                          <col style={{ width: '6rem' }} />
+                          {isRogaining ? (
+                            <>
+                              <col style={{ width: '5rem' }} />
+                              <col style={{ width: '6rem' }} />
+                              <col style={{ width: '5rem' }} />
+                            </>
+                          ) : (
+                            <col style={{ width: '6rem' }} />
+                          )}
+                        </>
+                      )}
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                         <th className="py-1.5 px-1 w-8 text-center">Plac</th>
-                        <th className="py-1.5 px-2 min-w-[140px] max-w-[220px]">
-                          Namn
-                        </th>
-                        <th className="py-1.5 px-2 min-w-[100px] max-w-[180px]">
-                          Klubb
+                        <th className="py-1.5 px-2">
+                          Namn / Klubb
                         </th>
                         <th className="py-1.5 px-2 text-right whitespace-nowrap">Start</th>
                         {visibleLegColumns.map((col) => {
@@ -554,6 +602,12 @@ export function SplitsAnalysisTable({
                             </th>
                           );
                         })}
+                        {Array.from(
+                          { length: maxVisibleLegColumnCount - visibleLegColumns.length },
+                          (_, index) => (
+                            <th key={`leg-spacer-${index}`} aria-hidden="true" />
+                          )
+                        )}
                         <th className="py-1.5 px-2 text-right">
                           <button
                             type="button"
@@ -640,11 +694,10 @@ export function SplitsAnalysisTable({
                         const isExpanded = expandedRunnerId === r.id;
                         const totalCols = detailedView
                           ? 4 +
-                            visibleLegColumns.length +
-                            1 +
+                            maxVisibleLegColumnCount +
                             1 +
                             (isRogaining ? 3 : 1)
-                          : 4 + visibleLegColumns.length + 1;
+                          : 4 + maxVisibleLegColumnCount;
 
                         return (
                           <React.Fragment key={r.id}>
@@ -659,7 +712,7 @@ export function SplitsAnalysisTable({
                                 ? 'bg-orange-200/80 hover:bg-orange-200 dark:bg-orange-950/60 dark:hover:bg-orange-950/75'
                                 : isExpanded
                                 ? 'bg-slate-100/80 dark:bg-slate-800/70'
-                                : 'hover:bg-slate-50/90 dark:hover:bg-slate-800/50'
+                                : 'odd:bg-white even:bg-slate-100 hover:bg-slate-200/80 dark:odd:bg-slate-900 dark:even:bg-slate-800 dark:hover:bg-slate-700/70'
                             }`}
                           >
                             <td className="py-1.5 px-1 w-8 text-center font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
@@ -682,7 +735,7 @@ export function SplitsAnalysisTable({
                               )}
                             </td>
 
-                            <td className="py-1.5 px-2 min-w-[140px] max-w-[220px] whitespace-nowrap">
+                            <td className="py-1.5 px-2 whitespace-nowrap">
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1 min-w-0">
                                   <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
@@ -694,24 +747,24 @@ export function SplitsAnalysisTable({
                                     <ChevronDown className="w-3 h-3 text-slate-400 shrink-0 opacity-60" />
                                   )}
                                 </div>
+                                {r.club.trim() ? (
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      onSelectClub?.(r.club.trim());
+                                    }}
+                                    className="block max-w-full truncate text-[11px] text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"
+                                    title={r.club}
+                                  >
+                                    {r.club}
+                                  </button>
+                                ) : (
+                                  <span className="block truncate text-[11px] text-slate-400">
+                                    Klubblös
+                                  </span>
+                                )}
                               </div>
-                            </td>
-                            <td className="py-1.5 px-2 min-w-[100px] max-w-[180px] whitespace-nowrap font-sans">
-                              {r.club.trim() ? (
-                                <button
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    onSelectClub?.(r.club.trim());
-                                  }}
-                                  className="block max-w-full truncate text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"
-                                  title={r.club}
-                                >
-                                  {r.club}
-                                </button>
-                              ) : (
-                                <span className="block truncate text-slate-400">Klubblös</span>
-                              )}
                             </td>
 
                             <td className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 text-slate-600 dark:text-slate-400 whitespace-nowrap align-top">
@@ -869,6 +922,16 @@ export function SplitsAnalysisTable({
                                 </td>
                               );
                             })}
+                            {Array.from(
+                              {
+                                length:
+                                  maxVisibleLegColumnCount -
+                                  visibleLegColumns.length,
+                              },
+                              (_, index) => (
+                                <td key={`leg-spacer-${index}`} aria-hidden="true" />
+                              )
+                            )}
 
                             <td className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap align-top">
                               <div
