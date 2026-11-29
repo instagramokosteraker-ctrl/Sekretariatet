@@ -485,7 +485,10 @@ export function SplitsAnalysisTable({
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                         <th className="py-1.5 px-1 w-8 text-center">Plac</th>
                         <th className="py-1.5 px-2 min-w-[140px] max-w-[220px]">
-                          Namn / Klubb
+                          Namn
+                        </th>
+                        <th className="py-1.5 px-2 min-w-[100px] max-w-[180px]">
+                          Klubb
                         </th>
                         <th className="py-1.5 px-2 text-right whitespace-nowrap">Start</th>
                         {visibleLegColumns.map((col) => {
@@ -636,12 +639,12 @@ export function SplitsAnalysisTable({
 
                         const isExpanded = expandedRunnerId === r.id;
                         const totalCols = detailedView
-                          ? 3 +
+                          ? 4 +
                             visibleLegColumns.length +
                             1 +
                             1 +
                             (isRogaining ? 3 : 1)
-                          : 3 + visibleLegColumns.length + 1;
+                          : 4 + visibleLegColumns.length + 1;
 
                         return (
                           <React.Fragment key={r.id}>
@@ -691,22 +694,24 @@ export function SplitsAnalysisTable({
                                     <ChevronDown className="w-3 h-3 text-slate-400 shrink-0 opacity-60" />
                                   )}
                                 </div>
-                                {r.club.trim() ? (
-                                  <button
-                                    type="button"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      onSelectClub?.(r.club.trim());
-                                    }}
-                                    className="block max-w-full truncate text-[11px] text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"
-                                    title={r.club}
-                                  >
-                                    {r.club}
-                                  </button>
-                                ) : (
-                                  <span className="block truncate text-slate-400">Klubblös</span>
-                                )}
                               </div>
+                            </td>
+                            <td className="py-1.5 px-2 min-w-[100px] max-w-[180px] whitespace-nowrap font-sans">
+                              {r.club.trim() ? (
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onSelectClub?.(r.club.trim());
+                                  }}
+                                  className="block max-w-full truncate text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"
+                                  title={r.club}
+                                >
+                                  {r.club}
+                                </button>
+                              ) : (
+                                <span className="block truncate text-slate-400">Klubblös</span>
+                              )}
                             </td>
 
                             <td className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 text-slate-600 dark:text-slate-400 whitespace-nowrap align-top">
