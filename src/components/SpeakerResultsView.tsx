@@ -231,6 +231,7 @@ export function SpeakerResultsView({
       <SplitsAnalysisTable
         classes={classes}
         courses={courses}
+        competitionDate={competition.date}
         competitors={competitors}
         radioControls={stations}
         selectedClassId={selectedClassId}

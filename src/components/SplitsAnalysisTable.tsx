@@ -67,6 +67,7 @@ function rankTimes<T>(
 interface SplitsAnalysisTableProps {
   classes: CompClass[];
   courses: Course[];
+  competitionDate?: string;
   competitors: CompetitorWithEffectiveStatus[];
   selectedClassId: string;
   onSelectClassId: (id: string) => void;
@@ -83,6 +84,7 @@ interface SplitsAnalysisTableProps {
 export function SplitsAnalysisTable({
   classes,
   courses,
+  competitionDate,
   competitors,
   selectedClassId,
   onSelectClassId,
@@ -332,6 +334,7 @@ export function SplitsAnalysisTable({
             {
               radioControlCodes: [...radioControlCodes],
               nowMs,
+              competitionDate,
             }
           );
 
@@ -605,7 +608,8 @@ export function SplitsAnalysisTable({
                         const passage = getLivePassageProgress(
                           r,
                           [...radioControlCodes],
-                          nowMs
+                          nowMs,
+                          competitionDate
                         );
                         const displayedTimeSec = isRunning
                           ? passage.nextRadioControlCode === null

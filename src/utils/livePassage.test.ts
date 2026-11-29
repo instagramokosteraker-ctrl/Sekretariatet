@@ -45,6 +45,14 @@ function competitor(
 }
 
 describe('live passage projection', () => {
+  it('uses elapsed time across competition dates, not only clock-of-day', () => {
+    const start = 17 * 60 * 60 + 34 * 60;
+    const now = Date.parse('2026-11-29T17:31:00+01:00');
+    expect(
+      getProjectedPassageTimeSec(start, now, '2026-11-28')
+    ).toBe(24 * 60 * 60 - 3 * 60);
+  });
+
   it('uses rolling elapsed time from the actual start, falling back to allocated start', () => {
     expect(getProjectedPassageTimeSec(START, NOW)).toBe(31 * 60 + 35);
     expect(getProjectedPassageTimeSec(null, NOW)).toBeNull();

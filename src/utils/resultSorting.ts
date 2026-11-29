@@ -15,6 +15,7 @@ export type ResultSortMode =
 export interface ResultSortOptions {
   radioControlCodes: number[];
   nowMs: number;
+  competitionDate?: string;
 }
 
 export function getResultListPlacementLabel(
@@ -183,7 +184,12 @@ export function sortCompetitorsByResult<T extends CompetitorWithOptionalEffectiv
   const passageById = new Map(
     competitors.map((competitor) => [
       competitor.id,
-      getLivePassageProgress(competitor, radioControlCodes, options.nowMs),
+      getLivePassageProgress(
+        competitor,
+        radioControlCodes,
+        options.nowMs,
+        options.competitionDate
+      ),
     ])
   );
   const mpProgress = new Map(

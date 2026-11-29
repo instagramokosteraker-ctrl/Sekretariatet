@@ -810,6 +810,7 @@ export function PublicPortalView({
                     }
                     courses={raceData.courses}
                     competitors={filteredCompetitors}
+                    competitionDate={raceData.competition.date}
                     radioControls={raceData.radioControls}
                     selectedClassId={selectedClassId}
                     onSelectClassId={(id) => {

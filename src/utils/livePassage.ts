@@ -1,4 +1,5 @@
 import type { Competitor } from '../types/sportident';
+import { getScheduledStartTimestamp } from './effectiveRunnerStatus';
 
 const SECONDS_PER_DAY = 24 * 60 * 60;
 
@@ -18,7 +19,8 @@ export interface LivePassageProgress {
 
 export function getProjectedPassageTimeSec(
   actualStartTimeSec: number | null,
-  nowMs: number
+  nowMs: number,
+  competitionDate?: string
 ): number | null {
   if (
     actualStartTimeSec === null ||
@@ -28,6 +30,17 @@ export function getProjectedPassageTimeSec(
     !Number.isFinite(nowMs)
   ) {
     return null;
+  }
+
+  if (competitionDate) {
+    const scheduledStart = getScheduledStartTimestamp(
+      competitionDate,
+      actualStartTimeSec
+    );
+    if (scheduledStart !== null) {
+      const elapsedSec = Math.floor((nowMs - scheduledStart) / 1000);
+      return elapsedSec >= 0 ? elapsedSec : null;
+    }
   }
 
   const parts = stockholmClockFormatter.formatToParts(new Date(nowMs));
@@ -57,7 +70,8 @@ export function getLivePassageProgress(
     'radioSplits' | 'startTimeSec' | 'allocatedStartSec' | 'validation'
   >,
   radioControlCodes: number[],
-  nowMs: number
+  nowMs: number,
+  competitionDate?: string
 ): LivePassageProgress {
   const passedControlCodes = new Set(
     competitor.radioSplits.map((split) => split.controlCode)
@@ -79,7 +93,8 @@ export function getLivePassageProgress(
     ).length,
     projectedPassageTimeSec: getProjectedPassageTimeSec(
       competitor.startTimeSec ?? competitor.allocatedStartSec,
-      nowMs
+      nowMs,
+      competitionDate
     ),
   };
 }
