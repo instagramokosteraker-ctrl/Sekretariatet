@@ -45,6 +45,12 @@ function competitor(
 }
 
 describe('live passage projection', () => {
+  it('projected time remains available for IN_FOREST runners across midnight', () => {
+    const start = 23 * 60 * 60 + 50 * 60;
+    const now = Date.parse('2026-11-30T00:10:00+01:00');
+    expect(getProjectedPassageTimeSec(start, now, '2026-11-29')).toBe(20 * 60);
+  });
+
   it('falls back to allocated start when startTimeSec is unset', () => {
     expect(
       getLivePassageProgress(

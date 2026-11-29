@@ -602,9 +602,7 @@ export function SplitsAnalysisTable({
                     <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
                       {displayRows.map((r) => {
                         const timedIdx = officialTimed.findIndex((t) => t.id === r.id);
-                        const isRunning =
-                          r.effectiveStatus === 'IN_FOREST' &&
-                          r.finishTimeSec === null;
+                        const isRunning = r.effectiveStatus === 'IN_FOREST';
                         const passage = getLivePassageProgress(
                           r,
                           [...radioControlCodes],
