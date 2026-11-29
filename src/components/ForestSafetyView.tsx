@@ -25,6 +25,34 @@ interface ForestSafetyViewProps {
 
 type ForestFilter = 'ALL_OUT' | 'IN_FOREST' | 'CHECKED' | 'PRELIMINARY_FIN' | 'UNCHECKED';
 
+export function getForestSafetyStartCheckLabel(
+  runner: Pick<
+    Competitor,
+    'startTimeSec' | 'allocatedStartSec' | 'checkTimeSec'
+  > & { effectiveStatus: RunnerStatus }
+): string {
+  const isValidClockTime = (value: number | null): value is number =>
+    Number.isInteger(value) && value !== null && value >= 0 && value < 86400;
+
+  if (runner.effectiveStatus === 'IN_FOREST') {
+    const startTime = isValidClockTime(runner.startTimeSec)
+      ? runner.startTimeSec
+      : runner.allocatedStartSec;
+    return `Start ${formatSecondsAsClock(
+      isValidClockTime(startTime) ? startTime : null
+    )}`;
+  }
+  if (isValidClockTime(runner.startTimeSec)) {
+    return `Start ${formatSecondsAsClock(runner.startTimeSec)}`;
+  }
+  if (isValidClockTime(runner.checkTimeSec)) {
+    return `Check ${formatSecondsAsClock(runner.checkTimeSec)}`;
+  }
+  return `Lottad ${formatSecondsAsClock(
+    isValidClockTime(runner.allocatedStartSec) ? runner.allocatedStartSec : null
+  )}`;
+}
+
 export function ForestSafetyView({
   competition,
   competitors: rawCompetitors,
@@ -224,11 +252,7 @@ export function ForestSafetyView({
                         )}
                       </td>
                       <td className="hidden lg:table-cell py-1.5 px-2 font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-400">
-                        {r.startTimeSec !== null
-                          ? `Start ${formatSecondsAsClock(r.startTimeSec)}`
-                          : r.checkTimeSec !== null
-                          ? `Check ${formatSecondsAsClock(r.checkTimeSec)}`
-                          : `Lottad ${formatSecondsAsClock(r.allocatedStartSec)}`}
+                        {getForestSafetyStartCheckLabel(r)}
                       </td>
                       <td className="hidden sm:table-cell py-1.5 px-2 font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-400">
                         {r.effectiveStatus === 'PRELIMINARY_FIN'
