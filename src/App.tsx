@@ -1706,7 +1706,9 @@ export default function App() {
           : {}),
       }));
     }
-    if (snap.seriesStandings) setSeriesStandings(snap.seriesStandings);
+    if (snap.seriesStandings && !hasFirestoreIdentity) {
+      setSeriesStandings(snap.seriesStandings);
+    }
     if (!hasFirestoreIdentity) setCompetition(snap.competition);
     if (!hasFirestoreIdentity) {
       setCourses(snap.courses);
@@ -1779,6 +1781,7 @@ export default function App() {
         const cloudSnap = await loadFullSeasonFromFirestore();
         if (!active) return;
         if (cloudSnap && cloudSnap.events.length > 0) {
+          setSeriesStandings(cloudSnap.seriesStandings ?? []);
           const activeEvt =
             cloudSnap.events.find((e) => e.competition.id === cloudSnap.activeEventId) ||
             cloudSnap.events[0];
