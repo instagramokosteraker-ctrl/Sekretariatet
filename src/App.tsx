@@ -1716,7 +1716,7 @@ export default function App() {
     if (!hasFirestoreIdentity) {
       setClasses(snap.classes);
     }
-    setStations(snap.stations);
+    if (!hasFirestoreIdentity) setStations(snap.stations);
     const keepFirestoreCompetitors =
       hasFirestoreIdentity &&
       firestoreCompetitorsLoadedEventIdRef.current === snap.activeEventId;
@@ -5472,10 +5472,13 @@ export default function App() {
                         response.status !== 405 &&
                         response.ok
                       ) {
-                        const saved = await readApiResponseJson<SIStation>(
+                        const apiSaved = await readApiResponseJson<SIStation>(
                           response,
                           'Kunde inte spara station.'
                         );
+                        const saved = firebaseUserUid || auth.currentUser
+                          ? await saveStationToFirestore(activeEventId, apiSaved)
+                          : apiSaved;
                         setStations((current) =>
                           [...current.filter((station) => station.id !== saved.id), saved].sort(
                             (a, b) => a.stationCode - b.stationCode
@@ -5514,7 +5517,7 @@ export default function App() {
                         },
                         'Kunde inte uppdatera stationen.'
                       );
-                      if (useFirestore) {
+                      if (useFirestore || firebaseUserUid || auth.currentUser) {
                         const saved = await saveStationToFirestore(activeEventId, payload);
                         setStations((current) =>
                           current
@@ -5545,9 +5548,12 @@ export default function App() {
                       { method: 'DELETE' },
                       'Kunde inte ta bort stationen.'
                     );
-                    if (!useFirestore) return;
-                    await deleteStationFromFirestore(activeEventId, id);
-                    setStations((current) => current.filter((station) => station.id !== id));
+                    if (useFirestore || firebaseUserUid || auth.currentUser) {
+                      await deleteStationFromFirestore(activeEventId, id);
+                      setStations((current) =>
+                        current.filter((station) => station.id !== id)
+                      );
+                    }
                   }}
                   onOpenProtocolInspector={() => setActiveTab('protocol')}
                 />

@@ -2478,24 +2478,22 @@ export async function syncFullSeasonToFirestore(
       }
     }
 
-    if (ev.stations) {
+    // Legacy station snapshots may seed a newly-created competition, but must
+    // never overwrite or delete Firestore-managed station configuration.
+    if (ev.stations && !existingComp) {
       const existingStationIds = new Set<string>();
       try {
         const stationSnap = await getDocs(
-          query(
-            collection(db, 'competitions', competitionId, 'stations'),
-            where('ownerUid', '==', ownerUid)
-          )
+          collection(db, 'competitions', competitionId, 'stations')
         );
         stationSnap.docs.forEach((station) => existingStationIds.add(station.id));
       } catch (err) {
         handleWriteOrOfflineError(err, OperationType.LIST, `competitions/${competitionId}/stations`);
       }
 
-      const nextStationIds = new Set<string>();
       for (const station of ev.stations) {
         const stationId = sanitizeFirestoreId(station.id, 'st');
-        nextStationIds.add(stationId);
+        if (existingStationIds.has(stationId)) continue;
         const stationRef = doc(db, 'competitions', competitionId, 'stations', stationId);
         const stationMutable = {
           stationCode: clampInt(station.stationCode, 1, 999, 42),
@@ -2509,37 +2507,19 @@ export async function syncFullSeasonToFirestore(
           lastSeenAt: station.lastSeenAt || '',
           active: station.active !== false,
         };
-        if (existingStationIds.has(stationId)) {
-          childOps.push({
-            kind: 'update',
-            ref: stationRef,
-            path: `competitions/${competitionId}/stations/${stationId}`,
-            data: { ...stationMutable, updatedAt: serverTimestamp() },
-          });
-        } else {
-          childOps.push({
-            kind: 'set',
-            ref: stationRef,
-            path: `competitions/${competitionId}/stations/${stationId}`,
-            data: {
-              stationId,
-              competitionId,
-              ownerUid,
-              ...stationMutable,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            },
-          });
-        }
-      }
-      for (const oldId of existingStationIds) {
-        if (!nextStationIds.has(oldId)) {
-          childOps.push({
-            kind: 'delete',
-            ref: doc(db, 'competitions', competitionId, 'stations', oldId),
-            path: `competitions/${competitionId}/stations/${oldId}`,
-          });
-        }
+        childOps.push({
+          kind: 'set',
+          ref: stationRef,
+          path: `competitions/${competitionId}/stations/${stationId}`,
+          data: {
+            stationId,
+            competitionId,
+            ownerUid,
+            ...stationMutable,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
       }
     }
 
