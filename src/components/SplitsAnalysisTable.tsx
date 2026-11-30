@@ -66,6 +66,7 @@ function rankTimes<T>(
 
 interface SplitsAnalysisTableProps {
   classes: CompClass[];
+  classFilterOptions?: CompClass[];
   courses: Course[];
   competitionDate?: string;
   competitors: CompetitorWithEffectiveStatus[];
@@ -87,6 +88,7 @@ interface SplitsAnalysisTableProps {
 
 export function SplitsAnalysisTable({
   classes,
+  classFilterOptions = classes,
   courses,
   competitionDate,
   competitors,
@@ -250,7 +252,7 @@ export function SplitsAnalysisTable({
             >
               Alla klasser
             </button>
-            {classes.map((cls) => (
+            {classFilterOptions.map((cls) => (
               <button
                 key={cls.id}
                 type="button"
@@ -308,7 +310,11 @@ export function SplitsAnalysisTable({
 
       {/* Per-Class Split Tables */}
       <div className="space-y-3">
-        {visibleClasses.map((cls) => {
+        {visibleClasses.length === 0 ? (
+          <div className="p-4 text-center text-xs text-slate-500">
+            Inga löpare matchar valt klass- och klubbfilter.
+          </div>
+        ) : visibleClasses.map((cls) => {
           const isRogaining = cls.classFormat === 'ROGAINING';
           const isForked = cls.classFormat === 'FORKED';
           const course = courses.find((c) => c.id === cls.courseId) ?? null;

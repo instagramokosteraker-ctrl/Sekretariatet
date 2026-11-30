@@ -914,6 +914,7 @@ export function PublicPortalView({
                           )
                         : raceData.classes
                     }
+                    classFilterOptions={raceData.classes}
                     courses={raceData.courses}
                     competitors={filteredCompetitors}
                     competitionDate={raceData.competition.date}
