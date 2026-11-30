@@ -102,13 +102,29 @@ export function PublicPortalView({
   const [selectedClubName, setSelectedClubName] = useState<string | null>(null);
   const [selectedClubTabs, setSelectedClubTabs] = useState<string[]>([]);
 
-  const selectClub = (clubName: string) => {
+  const addClubTab = (clubName: string) => {
     const normalizedName = clubName.trim();
     if (!normalizedName) return;
     setSelectedClubTabs((tabs) =>
       tabs.includes(normalizedName) ? tabs : [...tabs, normalizedName]
     );
+  };
+
+  const selectClub = (clubName: string) => {
+    const normalizedName = clubName.trim();
+    if (!normalizedName) return;
+    addClubTab(normalizedName);
     setSelectedClubName(normalizedName);
+  };
+
+  const activateClubTab = (clubName: string) => {
+    setSelectedClubName(clubName);
+    setSelectedClassId('ALL');
+    const currentCompetitionId =
+      raceData?.competition.id || competitionId || shortCode;
+    if (currentCompetitionId) {
+      onNavigatePublicUrl(currentCompetitionId, null, activeTab);
+    }
   };
 
   const closeClubTab = (clubName: string) => {
@@ -388,7 +404,7 @@ export function PublicPortalView({
               type="button"
               role="tab"
               aria-selected={isSelected}
-              onClick={() => setSelectedClubName(clubName)}
+              onClick={() => activateClubTab(clubName)}
               className="px-2 py-1 font-medium whitespace-nowrap"
             >
               {clubName}
@@ -925,6 +941,7 @@ export function PublicPortalView({
                     showViewModeControls={false}
                     onSelectClassId={(id) => {
                       setSelectedClassId(id);
+                      setSelectedClubName(null);
                       const selectedClass = raceData.classes.find(
                         (cls) => cls.id === id
                       );
@@ -942,7 +959,7 @@ export function PublicPortalView({
                     classFilterExtra={
                       resultsGrouping === 'CLASS' ? clubFilterTabs : undefined
                     }
-                    onSelectClub={selectClub}
+                    onSelectClub={addClubTab}
                     liveUpdates
                     liveUpdateScope={raceData.competition.id}
                   />
