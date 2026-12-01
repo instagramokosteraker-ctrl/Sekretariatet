@@ -13,6 +13,7 @@ import {
   type ResultSortMode,
 } from '../utils/resultSorting';
 import { getLivePassageProgress } from '../utils/livePassage';
+import { updatePublicResultEventSnapshots } from '../utils/publicResultEventUpdates';
 import { RunnerStatusIndicator } from './StatusLabels';
 import { RunnerSplitCardModal } from './RunnerSplitCardModal';
 
@@ -110,10 +111,9 @@ export function SplitsAnalysisTable({
   const previousDetailedViewRef = useRef(detailedView);
   const [expandedRunnerId, setExpandedRunnerId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const previousCompetitorsRef = useRef<Map<string, string>>(new Map());
+  const previousCompetitorsRef = useRef<Map<string, string> | null>(null);
   const updatedCompetitorsRef = useRef<Map<string, number>>(new Map());
   const liveScopeRef = useRef(liveUpdateScope);
-  const hasCompetitorBaselineRef = useRef(false);
 
   useEffect(() => {
     if (
@@ -131,36 +131,31 @@ export function SplitsAnalysisTable({
 
     if (liveScopeRef.current !== liveUpdateScope) {
       liveScopeRef.current = liveUpdateScope;
-      previousCompetitorsRef.current.clear();
+      previousCompetitorsRef.current = null;
       updatedCompetitorsRef.current.clear();
-      hasCompetitorBaselineRef.current = false;
     }
 
-    const currentCompetitors = new Map(
-      competitors.map((competitor) => [competitor.id, JSON.stringify(competitor)])
+    const { snapshots, updatedIds } = updatePublicResultEventSnapshots(
+      previousCompetitorsRef.current,
+      competitors
     );
-
-    if (hasCompetitorBaselineRef.current) {
-      const updatedAt = Date.now();
-      currentCompetitors.forEach((snapshot, competitorId) => {
-        if (previousCompetitorsRef.current.get(competitorId) !== snapshot) {
-          updatedCompetitorsRef.current.set(competitorId, updatedAt);
-        }
-      });
-      updatedCompetitorsRef.current.forEach((_, competitorId) => {
-        if (!currentCompetitors.has(competitorId)) {
-          updatedCompetitorsRef.current.delete(competitorId);
-        }
-      });
-    } else if (currentCompetitors.size > 0) {
-      hasCompetitorBaselineRef.current = true;
-    }
-
-    previousCompetitorsRef.current = currentCompetitors;
+    const updatedAt = Date.now();
+    updatedIds.forEach((competitorId) => {
+      updatedCompetitorsRef.current.set(competitorId, updatedAt);
+    });
+    previousCompetitorsRef.current = snapshots;
   }, [competitors, liveUpdateScope, liveUpdates]);
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const intervalId = window.setInterval(() => {
+      const currentTime = Date.now();
+      updatedCompetitorsRef.current.forEach((updatedAt, competitorId) => {
+        if (currentTime - updatedAt >= 20000) {
+          updatedCompetitorsRef.current.delete(competitorId);
+        }
+      });
+      setNowMs(currentTime);
+    }, 1000);
     return () => window.clearInterval(intervalId);
   }, []);
 
