@@ -23,7 +23,9 @@ import type {
 import type { ReadoutReassignmentAuditEntry } from '../types/readoutReassignment';
 import type { OfflineQueueSnapshot } from '../services/offlineReadoutQueue';
 import {
+  isEligibleUnknownReadoutDeletion,
   isEligibleWrongCompetitorReadout,
+  readoutHistoryStore,
   type ReadoutHistoryRecord,
 } from '../services/readoutHistoryStore';
 import type {
@@ -174,6 +176,8 @@ export function ReadoutDashboard({
   const [unknownCardBusyId, setUnknownCardBusyId] = useState<string | null>(null);
   const [unknownCardError, setUnknownCardError] = useState<string | null>(null);
   const [unknownCardSuccess, setUnknownCardSuccess] = useState<string | null>(null);
+  const [readoutDeleteBusyId, setReadoutDeleteBusyId] = useState<string | null>(null);
+  const [readoutDeleteError, setReadoutDeleteError] = useState<string | null>(null);
   const [unknownCardName, setUnknownCardName] = useState('');
   const [unknownCardClub, setUnknownCardClub] = useState('');
   const [unknownCardClassId, setUnknownCardClassId] = useState('');
@@ -547,6 +551,7 @@ export function ReadoutDashboard({
     setWrongCompetitorError(null);
     setUnknownCardError(null);
     setUnknownCardSuccess(null);
+    setReadoutDeleteError(null);
     setUnknownCardNameSuggestionOpen(false);
     setUnknownCardActiveSuggestionIndex(0);
     if (isClosing) return;
@@ -713,6 +718,28 @@ export function ReadoutDashboard({
       );
     } finally {
       setUnknownCardBusyId(null);
+    }
+  };
+
+  const handleDeleteUnknownReadout = async (record: ReadoutHistoryRecord) => {
+    if (!isEligibleUnknownReadoutDeletion(record)) return;
+    const confirmed = window.confirm(
+      `Radera avläsning nr ${record.captureSequence} (SI ${formatSiNumber(record.readout.siNumber)}) från den här enhetens historik? Tävlingsresultat och serverns mottagningskvitto påverkas inte.`
+    );
+    if (!confirmed) return;
+
+    setReadoutDeleteBusyId(record.clientReadoutId);
+    setReadoutDeleteError(null);
+    try {
+      await readoutHistoryStore.deleteUnknownReadout(record.clientReadoutId);
+      setSelectedReadoutId(null);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Avläsningen kunde inte raderas.';
+      setReadoutDeleteError(message);
+      console.error('Could not delete the unknown readout from local history:', error);
+    } finally {
+      setReadoutDeleteBusyId(null);
     }
   };
 
@@ -1468,6 +1495,26 @@ export function ReadoutDashboard({
                 </button>
               </form>
             )}
+          {isEligibleUnknownReadoutDeletion(selectedReadout) && (
+            <div className="border-t border-slate-200 px-4 py-3 dark:border-slate-800">
+              {readoutDeleteError && (
+                <p role="alert" className="mb-2 text-xs text-red-700 dark:text-red-300">
+                  {readoutDeleteError}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={readoutDeleteBusyId === selectedReadout.clientReadoutId}
+                onClick={() => void handleDeleteUnknownReadout(selectedReadout)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/30"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {readoutDeleteBusyId === selectedReadout.clientReadoutId
+                  ? 'Raderar…'
+                  : 'Radera avläsning'}
+              </button>
+            </div>
+          )}
           {selectedReadout?.resultStatus === 'MP' && selectedReadout.issueState === 'NONE' && (
             <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-2">
               <button

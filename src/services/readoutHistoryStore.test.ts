@@ -9,6 +9,7 @@ import {
   createDuplicateReadoutHistoryUpdate,
   filterOutstandingReadouts,
   getWrongCompetitorIssueUpdateForFailure,
+  isEligibleUnknownReadoutDeletion,
   isEligibleWrongCompetitorReadout,
   getLatestReadoutId,
   sortReadoutHistory,
@@ -100,6 +101,27 @@ function createCompetitor(status: Competitor['status']): Competitor {
 }
 
 describe('readout history ordering', () => {
+  it('allows deletion only for synced, unknown, unlinked card readouts', () => {
+    const unknown = {
+      ...createRecord('unknown-readout', 1, 'UNKNOWN'),
+      receiptStatus: 'UNKNOWN' as const,
+      deliveryState: 'SYNCED' as const,
+      issueType: 'UNKNOWN_CARD' as const,
+      competitorId: null,
+    };
+
+    expect(isEligibleUnknownReadoutDeletion(unknown)).toBe(true);
+    expect(
+      isEligibleUnknownReadoutDeletion({ ...unknown, deliveryState: 'QUEUED' })
+    ).toBe(false);
+    expect(
+      isEligibleUnknownReadoutDeletion({ ...unknown, competitorId: 'competitor-1' })
+    ).toBe(false);
+    expect(
+      isEligibleUnknownReadoutDeletion({ ...unknown, receiptStatus: 'PROCESSED' })
+    ).toBe(false);
+  });
+
   it.each(['OK', 'MP', 'PRELIMINARY_FIN'] as const)(
     'allows a matched %s readout without an open issue or completed reassignment',
     (resultStatus) => {

@@ -89,6 +89,18 @@ export function isEligibleWrongCompetitorReadout(
   );
 }
 
+export function isEligibleUnknownReadoutDeletion(
+  record: ReadoutHistoryRecord
+): boolean {
+  return (
+    record.deliveryState === 'SYNCED' &&
+    record.readoutState === 'UNKNOWN' &&
+    record.receiptStatus === 'UNKNOWN' &&
+    record.issueType === 'UNKNOWN_CARD' &&
+    record.competitorId === null
+  );
+}
+
 export type ReadoutHistoryUpdate = Partial<
   Pick<
     ReadoutHistoryRecord,
@@ -365,6 +377,34 @@ class ReadoutHistoryStore {
     this.emit();
     if (persist && record) await this.persist(record);
     return record;
+  }
+
+  public async deleteUnknownReadout(clientReadoutId: string): Promise<void> {
+    const record = this.getRecord(clientReadoutId);
+    if (!record) {
+      throw new Error('Avläsningen hittades inte i historiken.');
+    }
+    if (!isEligibleUnknownReadoutDeletion(record)) {
+      throw new Error('Endast synkroniserade okända brickavläsningar kan raderas.');
+    }
+
+    const database = await this.openDatabase();
+    const currentRecord = this.getRecord(clientReadoutId);
+    if (!currentRecord || !isEligibleUnknownReadoutDeletion(currentRecord)) {
+      throw new Error('Avläsningen kan inte längre raderas.');
+    }
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(RECORD_STORE, 'readwrite');
+      transaction.objectStore(RECORD_STORE).delete(clientReadoutId);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transactionError(transaction));
+      transaction.onabort = () => reject(transactionError(transaction));
+    });
+
+    this.records = this.records.filter(
+      (candidate) => candidate.clientReadoutId !== clientReadoutId
+    );
+    this.emit();
   }
 
   private async loadRecords(): Promise<void> {
