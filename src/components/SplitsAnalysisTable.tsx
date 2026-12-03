@@ -167,12 +167,24 @@ export function SplitsAnalysisTable({
     [classes, selectedClassId]
   );
   const maxVisibleLegColumnCount = visibleClasses.reduce((maxCount, cls) => {
-    if (cls.classFormat === 'ROGAINING' || cls.classFormat === 'FORKED') {
+    if (cls.classFormat === 'ROGAINING') {
       return maxCount;
     }
     const course = courses.find((item) => item.id === cls.courseId);
-    if (!course) return maxCount;
-    if (detailedView) return Math.max(maxCount, course.controls.length);
+    const listedForkCourses = courses.filter((item) =>
+      (cls.forkCourseIds ?? []).includes(item.id)
+    );
+    const forkCourses = listedForkCourses.length > 0 ? listedForkCourses : courses;
+    const controlCodes =
+      cls.classFormat === 'FORKED'
+        ? [
+            ...new Set(
+              forkCourses.flatMap((item) => item.controls)
+            ),
+          ]
+        : course?.controls ?? [];
+    if (controlCodes.length === 0) return maxCount;
+    if (detailedView) return Math.max(maxCount, controlCodes.length);
 
     const classCompetitors = competitors.filter(
       (competitor) => competitor.classId === cls.id
@@ -184,7 +196,7 @@ export function SplitsAnalysisTable({
             station.active &&
             (station.stationFunction === 'RADIO' ||
               station.stationFunction === 'PREWARNING') &&
-            course.controls.includes(station.stationCode)
+            controlCodes.includes(station.stationCode)
         )
         .map((station) => station.stationCode),
       ...classCompetitors.flatMap((competitor) =>
@@ -193,7 +205,7 @@ export function SplitsAnalysisTable({
     ]);
     return Math.max(
       maxCount,
-      course.controls.filter((code) => visibleRadioCodes.has(code)).length
+      controlCodes.filter((code) => visibleRadioCodes.has(code)).length
     );
   }, 0);
 
@@ -313,6 +325,17 @@ export function SplitsAnalysisTable({
           const isRogaining = cls.classFormat === 'ROGAINING';
           const isForked = cls.classFormat === 'FORKED';
           const course = courses.find((c) => c.id === cls.courseId) ?? null;
+          const listedForkCourses = courses.filter((item) =>
+            (cls.forkCourseIds ?? []).includes(item.id)
+          );
+          const forkCourses =
+            listedForkCourses.length > 0 ? listedForkCourses : courses;
+          const classControlCodes = isForked
+            ? [...new Set(forkCourses.flatMap((item) => item.controls))]
+            : course?.controls ?? [];
+          const controlOrder = new Map(
+            classControlCodes.map((code, index) => [code, index])
+          );
           const inClass = competitors.filter((c) => c.classId === cls.id);
           const configuredRadioControls = radioControls
             .filter(
@@ -320,12 +343,12 @@ export function SplitsAnalysisTable({
                 station.active &&
                 (station.stationFunction === 'RADIO' ||
                   station.stationFunction === 'PREWARNING') &&
-                course?.controls.includes(station.stationCode)
+                classControlCodes.includes(station.stationCode)
             )
             .sort(
               (a, b) =>
-                (course?.controls.indexOf(a.stationCode) ?? 0) -
-                (course?.controls.indexOf(b.stationCode) ?? 0)
+                (controlOrder.get(a.stationCode) ?? 0) -
+                (controlOrder.get(b.stationCode) ?? 0)
             );
           const radioControlCodes = new Set([
             ...configuredRadioControls.map((station) => station.stationCode),
@@ -333,8 +356,8 @@ export function SplitsAnalysisTable({
               competitor.radioSplits.map((split) => split.controlCode)
             ),
           ].sort((a, b) => {
-            const orderA = course?.controls.indexOf(a) ?? -1;
-            const orderB = course?.controls.indexOf(b) ?? -1;
+            const orderA = controlOrder.get(a) ?? -1;
+            const orderB = controlOrder.get(b) ?? -1;
             return (orderA < 0 ? Number.MAX_SAFE_INTEGER : orderA) -
               (orderB < 0 ? Number.MAX_SAFE_INTEGER : orderB);
           }));
@@ -365,15 +388,17 @@ export function SplitsAnalysisTable({
           const sortMode = sortByClass[cls.id] ?? { kind: 'default' as const };
 
           const legColumns: { order: number; code: number; label: string; bestLegSec: number | null }[] =
-            course && !isRogaining && !isForked
-              ? course.controls.map((ctrl, idx) => {
+            !isRogaining && (course || isForked)
+              ? classControlCodes.map((ctrl, idx) => {
                     const order = idx + 1;
                     const best =
-                      officialTimed
-                        .map((r) =>
-                          r.validation?.splits.find((s) => s.order === order)?.bestLegSec
-                        )
-                        .find((v) => v !== null && v !== undefined) ?? null;
+                      !isForked
+                        ? officialTimed
+                            .map((r) =>
+                              r.validation?.splits.find((s) => s.order === order)?.bestLegSec
+                            )
+                            .find((v) => v !== null && v !== undefined) ?? null
+                        : null;
                     return {
                       order,
                       code: ctrl,
@@ -411,7 +436,7 @@ export function SplitsAnalysisTable({
               }
             >
           >();
-          for (const col of legColumns) {
+          for (const col of isForked ? [] : legColumns) {
             const results = inClass.map((runner) => {
               const split = runner.validation?.splits.find(
                 (item) => item.order === col.order
@@ -585,6 +610,27 @@ export function SplitsAnalysisTable({
                         {visibleLegColumns.map((col) => {
                           const isRadioControl = radioControlCodes.has(col.code);
                           const isFinish = col.code === 999;
+                          if (isForked) {
+                            return (
+                              <th
+                                key={col.order}
+                                className={`py-1.5 px-2 text-right font-mono whitespace-nowrap ${
+                                  isRadioControl ? 'text-orange-600 dark:text-orange-400' : ''
+                                }`}
+                                title="Ackumulerad tid vid kontrollen; varianterna kan ha olika sträckordning"
+                              >
+                                <span className="inline-flex items-center">
+                                  <span>{col.label}</span>
+                                  {isRadioControl && (
+                                    <Zap
+                                      className="w-2.5 h-2.5 fill-current"
+                                      aria-label="Radiokontroll"
+                                    />
+                                  )}
+                                </span>
+                              </th>
+                            );
+                          }
                           const isSorted =
                             (isRadioControl &&
                               sortMode.kind === 'radio' &&
@@ -823,6 +869,35 @@ export function SplitsAnalysisTable({
                                     (split) => split.controlCode === col.code
                                   )
                                 : undefined;
+                              if (isForked) {
+                                const split = r.validation?.splits.find(
+                                  (item) => item.controlCode === col.code
+                                );
+                                const passageTime =
+                                  radioSplit?.runningTimeSec ?? split?.cumulativeSec ?? null;
+                                return (
+                                  <td
+                                    key={col.order}
+                                    className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 whitespace-nowrap align-top"
+                                  >
+                                    {passageTime !== null ? (
+                                      formatDurationMmSs(passageTime)
+                                    ) : split?.status === 'MISSING' ? (
+                                      <span className="font-semibold text-red-600 dark:text-red-400">
+                                        Saknas
+                                      </span>
+                                    ) : split?.status === 'BROKEN_CTRL' ? (
+                                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Ur funk.
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-300 dark:text-slate-700">
+                                        —
+                                      </span>
+                                    )}
+                                  </td>
+                                );
+                              }
                               const sp = r.validation?.splits.find(
                                 (s) => s.order === col.order
                               );
