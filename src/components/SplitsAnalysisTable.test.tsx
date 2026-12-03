@@ -138,4 +138,63 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('Orange 2');
     expect(markup).not.toContain('Saknas');
   });
+
+  it('orders fork control columns to preserve the variants’ sequence order', () => {
+    const makeCourse = (id: string, controls: number[]): Course => ({
+      id,
+      name: id,
+      lengthMeters: 5000,
+      climbMeters: 0,
+      controls,
+    });
+    const blackCourses = [
+      makeCourse('svart-ace', [131, 133, 134, 132, 136, 137, 139, 138, 142, 141]),
+      makeCourse('svart-bce', [131, 135, 134, 132, 136, 137, 139, 138, 142, 141]),
+      makeCourse('svart-bde', [131, 135, 134, 132, 136, 137, 140, 138, 142, 141]),
+    ];
+    const blackClass: CompClass = {
+      ...forkedClass,
+      id: 'svart',
+      name: 'Svart',
+      courseId: 'svart-ace',
+      forkCourseIds: blackCourses.map((course) => course.id),
+    };
+    const blackRunner: CompetitorWithEffectiveStatus = {
+      ...runner,
+      classId: 'svart',
+      validation: {
+        ok: true,
+        matchedCourseId: 'svart-bce',
+        matchedCourseName: 'Svart BCE',
+        missingControls: [],
+        extraControls: [],
+        splits: blackCourses[1].controls.map((controlCode, index) => ({
+          order: index + 1,
+          controlCode,
+          label: `(${controlCode})`,
+          status: 'OK',
+          punchTimeSec: 36300 + index * 300,
+          cumulativeSec: 300 + index * 300,
+          legSec: 300,
+        })),
+      },
+    };
+    const markup = renderToStaticMarkup(
+      <SplitsAnalysisTable
+        classes={[blackClass]}
+        courses={blackCourses}
+        competitors={[blackRunner]}
+        selectedClassId="ALL"
+        onSelectClassId={() => {}}
+        detailedView
+      />
+    );
+    const controlOrder = [131, 135, 133, 134, 132, 136, 137, 140, 139, 138, 142, 141];
+    const headerPositions = controlOrder.map((code) =>
+      markup.indexOf(`>(${code})</span>`)
+    );
+
+    expect(headerPositions.every((position) => position >= 0)).toBe(true);
+    expect(headerPositions).toEqual([...headerPositions].sort((a, b) => a - b));
+  });
 });

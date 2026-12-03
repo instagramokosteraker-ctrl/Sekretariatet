@@ -65,6 +65,67 @@ function rankTimes<T>(
   return ranks;
 }
 
+function getForkedControlOrder(courses: Course[]): number[] {
+  const primaryOrder = new Map(
+    (courses[0]?.controls ?? []).map((code, index) => [code, index])
+  );
+  const firstSeenOrder = new Map<number, number>();
+  const earliestPosition = new Map<number, number>();
+  const successors = new Map<number, Set<number>>();
+  const indegree = new Map<number, number>();
+
+  courses.forEach((course) => {
+    course.controls.forEach((code, index) => {
+      if (!firstSeenOrder.has(code)) firstSeenOrder.set(code, firstSeenOrder.size);
+      const currentPosition = earliestPosition.get(code);
+      if (currentPosition === undefined || index < currentPosition) {
+        earliestPosition.set(code, index);
+      }
+      if (!successors.has(code)) successors.set(code, new Set());
+      if (!indegree.has(code)) indegree.set(code, 0);
+
+      const previousCode = course.controls[index - 1];
+      if (previousCode === undefined || previousCode === code) return;
+      const previousSuccessors = successors.get(previousCode) ?? new Set<number>();
+      if (!successors.has(previousCode)) successors.set(previousCode, previousSuccessors);
+      if (!indegree.has(previousCode)) indegree.set(previousCode, 0);
+      if (!previousSuccessors.has(code)) {
+        previousSuccessors.add(code);
+        indegree.set(code, (indegree.get(code) ?? 0) + 1);
+      }
+    });
+  });
+
+  const compareControls = (a: number, b: number) => {
+    const positionA = primaryOrder.get(a) ?? earliestPosition.get(a) ?? 0;
+    const positionB = primaryOrder.get(b) ?? earliestPosition.get(b) ?? 0;
+    if (positionA !== positionB) return positionA - positionB;
+    const alternateOrder = Number(primaryOrder.has(a)) - Number(primaryOrder.has(b));
+    if (alternateOrder !== 0) return alternateOrder;
+    return (firstSeenOrder.get(a) ?? 0) - (firstSeenOrder.get(b) ?? 0);
+  };
+
+  const remaining = new Set(successors.keys());
+  const ordered: number[] = [];
+  while (remaining.size > 0) {
+    const next = [...remaining]
+      .filter((code) => indegree.get(code) === 0)
+      .sort(compareControls)[0];
+    if (next === undefined) {
+      ordered.push(...[...remaining].sort(compareControls));
+      break;
+    }
+
+    ordered.push(next);
+    remaining.delete(next);
+    for (const successor of successors.get(next) ?? []) {
+      indegree.set(successor, (indegree.get(successor) ?? 0) - 1);
+    }
+  }
+
+  return ordered;
+}
+
 interface SplitsAnalysisTableProps {
   classes: CompClass[];
   classFilterOptions?: CompClass[];
@@ -177,11 +238,7 @@ export function SplitsAnalysisTable({
     const forkCourses = listedForkCourses.length > 0 ? listedForkCourses : courses;
     const controlCodes =
       cls.classFormat === 'FORKED'
-        ? [
-            ...new Set(
-              forkCourses.flatMap((item) => item.controls)
-            ),
-          ]
+        ? getForkedControlOrder(forkCourses)
         : course?.controls ?? [];
     if (controlCodes.length === 0) return maxCount;
     if (detailedView) return Math.max(maxCount, controlCodes.length);
@@ -331,7 +388,7 @@ export function SplitsAnalysisTable({
           const forkCourses =
             listedForkCourses.length > 0 ? listedForkCourses : courses;
           const classControlCodes = isForked
-            ? [...new Set(forkCourses.flatMap((item) => item.controls))]
+            ? getForkedControlOrder(forkCourses)
             : course?.controls ?? [];
           const controlOrder = new Map(
             classControlCodes.map((code, index) => [code, index])
