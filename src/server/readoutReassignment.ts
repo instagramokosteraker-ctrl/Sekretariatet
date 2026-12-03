@@ -17,7 +17,10 @@ import type {
   ResultReassignmentResponse,
 } from '../types/readoutReassignment';
 import { isReassignableReadoutResultStatus } from '../types/readoutReassignment';
-import { createPublicResultDocumentFromFirestore } from '../utils/publicResultProjection';
+import {
+  createPublicResultDocumentFromFirestore,
+  projectPublicCourseSplits,
+} from '../utils/publicResultProjection';
 import {
   calculateReadoutReassignmentPreview,
   type ReassignmentReadoutData,
@@ -777,7 +780,8 @@ export async function reassignReadoutResult(
           competitionId,
           currentCompetitorId,
           sourceResultData,
-          sourcePublicSnapshot.data()?.radioSplits
+          sourcePublicSnapshot.data()?.radioSplits,
+          []
         ),
         updatedAt: FieldValue.serverTimestamp(),
       },
@@ -790,7 +794,8 @@ export async function reassignReadoutResult(
           competitionId,
           targetCompetitorId,
           targetResultData,
-          targetPublicSnapshot.data()?.radioSplits
+          targetPublicSnapshot.data()?.radioSplits,
+          projectPublicCourseSplits(preview.competitor.validation?.splits)
         ),
         updatedAt: FieldValue.serverTimestamp(),
       },

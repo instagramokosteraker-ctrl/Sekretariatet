@@ -9,6 +9,7 @@ import {
   createDuplicateReadoutHistoryUpdate,
   filterOutstandingReadouts,
   getWrongCompetitorIssueUpdateForFailure,
+  isEligibleProcessedMpReadoutDeletion,
   isEligibleUnknownReadoutDeletion,
   isEligibleWrongCompetitorReadout,
   getLatestReadoutId,
@@ -119,6 +120,30 @@ describe('readout history ordering', () => {
     ).toBe(false);
     expect(
       isEligibleUnknownReadoutDeletion({ ...unknown, receiptStatus: 'PROCESSED' })
+    ).toBe(false);
+  });
+
+  it('allows result removal only for synced, uncorrected MP readouts', () => {
+    const mpReadout = {
+      ...createRecord('mp-readout', 1, 'PROCESSED'),
+      receiptStatus: 'PROCESSED' as const,
+      deliveryState: 'SYNCED' as const,
+      competitorId: 'competitor-1',
+      resultStatus: 'MP' as const,
+    };
+
+    expect(isEligibleProcessedMpReadoutDeletion(mpReadout)).toBe(true);
+    expect(
+      isEligibleProcessedMpReadoutDeletion({ ...mpReadout, resultStatus: 'OK' })
+    ).toBe(false);
+    expect(
+      isEligibleProcessedMpReadoutDeletion({ ...mpReadout, deliveryState: 'QUEUED' })
+    ).toBe(false);
+    expect(
+      isEligibleProcessedMpReadoutDeletion({
+        ...mpReadout,
+        correctionOperationId: 'readout-correction-1',
+      })
     ).toBe(false);
   });
 

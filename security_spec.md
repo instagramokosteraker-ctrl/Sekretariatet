@@ -15,11 +15,12 @@
    - Only `settingId == 'default'` is permitted. `list` is forbidden (`false`). Only verified admins can read/write, with strict numeric bounds on fee settings, strict `#RRGGBB` hex validation on optional theme colors (`customBgColor`, `customTextColor`, `customAccentColor`), `<= 80` char limit on `portalTitle`, and strict `<= 200000` char / `data:image/(png|jpeg);base64,` validation on `logoDataUrl` (preventing oversized documents and SVG XSS).
 6. **Master Gate & Subcollection Sync (`courses`, `classes`, `competitors`, `stations`, `readoutReceipts`, `stationPunches` under `/competitions/{competitionId}`)**:
    - Every write to a competition subcollection verifies parent competition existence and ownership. `courses`, `classes`, `competitors`, and `stations` also enforce parent Terminal State Locking (`status != 'COMPLETED'`) unless `isSuperAdmin()`.
-   - Readout receipts and online station punches are write-once, admin-scoped, and idempotent. Neither collection permits updates or deletes.
+   - Readout receipts and online station punches are write-once, admin-scoped, and idempotent. Neither collection permits updates or deletes. Removing an erroneous MP result preserves its receipt and writes a separate `readoutDeletions` audit record.
+   - Public result projections may expose sanitized course split durations (`order`, `controlCode`, `status`, `legSec`, `cumulativeSec`) for the results table; they never expose SI identity, raw punches, or absolute course-punch timestamps.
    - Owner admins may update competition counters and emergency control settings only while a competition is not completed; completed competitions remain locked except to super admins.
    - `allow list` on `/competitions` and its subcollections enforces the applicable owner/admin condition with zero `get()`/`exists()` lookups inside `list`.
 7. **Total Array Guarding & Native Primitives**:
-   - Zero `JSON.stringify` payloads. Course `controls` (`<= 128`), class `forkCourseIds` (`<= 32`), competition `brokenControls` (`<= 64`), and competitor/readout receipt `punchCodes`/`punchTimes` (`<= 192`, equal length) are bounded native lists with element-0 type verification.
+   - Zero `JSON.stringify` payloads. Course `controls` (`<= 128`), class `forkCourseIds` (`<= 32`), competition `brokenControls` (`<= 64`), competitor/readout receipt `punchCodes`/`punchTimes` (`<= 192`, equal length), and public-result `courseSplits` (`<= 129`) are bounded native lists with element-0 type verification.
 8. **Temporal & Immutable Field Integrity**:
    - `createdAt == request.time` on `create`; `createdAt == existing().createdAt` and `updatedAt == request.time` on `update`. Primary IDs and `ownerUid`/`createdByUid` are immutable.
 9. **Runner Database (`/runnerDb/{siNumber}`)**:

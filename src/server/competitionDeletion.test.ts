@@ -37,6 +37,7 @@ emulatorDescribe('deleteCompetitionWithAssignments', () => {
       'competitors',
       'siCardAssignments',
       'readoutReceipts',
+      'readoutDeletions',
       'stations',
       'stationPunches',
     ];
@@ -62,7 +63,7 @@ emulatorDescribe('deleteCompetitionWithAssignments', () => {
       expect(result).toEqual({
         deletedCompetitorCount: 1,
         deletedAssignmentCount: 1,
-        deletedOtherDocumentCount: 5,
+        deletedOtherDocumentCount: 6,
       });
       expect((await competitionRef.get()).exists).toBe(false);
       for (const collectionName of collections) {

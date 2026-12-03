@@ -92,6 +92,37 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('Orange 1');
   });
 
+  it('shows projected public course-leg times without a private validation object', () => {
+    const standardClass: CompClass = {
+      ...forkedClass,
+      classFormat: undefined,
+      forkCourseIds: undefined,
+      courseId: 'orange-1',
+    };
+    const publicRunner: CompetitorWithEffectiveStatus = {
+      ...runner,
+      validation: null,
+      publicCourseSplits: [
+        { order: 1, controlCode: 31, status: 'OK', legSec: 300, cumulativeSec: 300 },
+        { order: 2, controlCode: 35, status: 'OK', legSec: 420, cumulativeSec: 720 },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <SplitsAnalysisTable
+        classes={[standardClass]}
+        courses={courses}
+        competitors={[publicRunner]}
+        selectedClassId="ALL"
+        onSelectClassId={() => {}}
+        detailedView
+      />
+    );
+
+    expect(markup).toContain('05:00');
+    expect(markup).toContain('07:00');
+    expect(markup).toContain('12:00');
+  });
+
   it('leaves controls from other variants blank instead of marking them missing', () => {
     const otherVariantRunner: CompetitorWithEffectiveStatus = {
       ...runner,

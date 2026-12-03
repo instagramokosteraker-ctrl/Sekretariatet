@@ -47,6 +47,7 @@ import {
   createPublicResultDocument,
   createPublicResultDocumentFromFirestore,
   parsePublicResultDocument,
+  projectPublicCourseSplits,
 } from './utils/publicResultProjection';
 import {
   calculateSeriesStandings,
@@ -3282,7 +3283,14 @@ export async function seedPublicResultProjectionsFromFirestore(
     throw new Error('Endast tävlingsadministratörer får skapa publik resultatdata.');
   }
   const competitionPath = sanitizeFirestoreId(competitionId, 'evt');
-  const [competitorSnapshot, publicResultSnapshot, punchSnapshot] =
+  const [
+    competitorSnapshot,
+    publicResultSnapshot,
+    punchSnapshot,
+    courseSnapshot,
+    classSnapshot,
+    competitionSnapshot,
+  ] =
     await Promise.all([
       getDocs(collection(db, 'competitions', competitionPath, 'competitors')),
       getDocs(
@@ -3294,7 +3302,62 @@ export async function seedPublicResultProjectionsFromFirestore(
           where('stationFunction', 'in', ['RADIO', 'PREWARNING'])
         )
       ),
+      getDocs(collection(db, 'competitions', competitionPath, 'courses')),
+      getDocs(collection(db, 'competitions', competitionPath, 'classes')),
+      getDoc(doc(db, 'competitions', competitionPath)),
     ]);
+  if (!competitionSnapshot.exists()) {
+    throw new Error('Tävlingen hittades inte vid publicering av resultat.');
+  }
+  const competitionData = competitionSnapshot.data();
+  const courses: Course[] = courseSnapshot.docs.map((courseDoc) => {
+    const data = courseDoc.data();
+    return {
+      id: typeof data.courseId === 'string' ? data.courseId : courseDoc.id,
+      name: typeof data.name === 'string' ? data.name : 'Bana',
+      lengthMeters: Number(data.lengthMeters || 0),
+      climbMeters: Number(data.climbMeters || 0),
+      controls: Array.isArray(data.controls) ? data.controls.map(Number) : [],
+    };
+  });
+  const classes: CompClass[] = classSnapshot.docs.map((classDoc) => {
+    const data = classDoc.data();
+    return {
+      id: typeof data.classId === 'string' ? data.classId : classDoc.id,
+      ...(typeof data.eventorClassId === 'string'
+        ? { eventorClassId: data.eventorClassId }
+        : {}),
+      name: typeof data.name === 'string' ? data.name : 'Klass',
+      courseId: typeof data.courseId === 'string' && data.courseId
+        ? data.courseId
+        : null,
+      classFormat: (data.classFormat || 'STANDARD') as ClassCompetitionFormat,
+      forkCourseIds: Array.isArray(data.forkCourseIds)
+        ? data.forkCourseIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      rogainingMaxTimeSec: decodeNullableSec(data.rogainingMaxTimeSec),
+      rogainingPenaltyPerMin:
+        Number(data.rogainingPenaltyPerMin) >= 0
+          ? Number(data.rogainingPenaltyPerMin)
+          : null,
+      allowDirectEntry: Boolean(data.allowDirectEntry),
+      freeStart: Boolean(data.freeStart),
+      autoMatchCourse: Boolean(data.autoMatchCourse),
+    };
+  });
+  const competitorContext: FirestoreCompetitorContext = {
+    classes,
+    courses,
+    competitionZeroTimeSec: Number(competitionData.zeroTimeSec ?? 36000),
+    emergency: {
+      brokenControls: Array.isArray(competitionData.brokenControls)
+        ? competitionData.brokenControls.map(Number)
+        : [],
+      controlTimeOffsets: normalizeControlTimeOffsets(
+        competitionData.controlTimeOffsets
+      ),
+    },
+  };
   const existingPublicResults = new Map(
     publicResultSnapshot.docs.map((resultDoc) => [
       resultDoc.id,
@@ -3374,7 +3437,14 @@ export async function seedPublicResultProjectionsFromFirestore(
       competitionPath,
       competitorDoc.id,
       competitorData,
-      buildRadioSplits(competitorDoc.id, competitorData)
+      buildRadioSplits(competitorDoc.id, competitorData),
+      projectPublicCourseSplits(
+        mapFirestoreCompetitor(
+          competitorDoc.id,
+          competitorData,
+          competitorContext
+        ).validation?.splits
+      )
     );
     return !projectionMatches(existing, expected);
   });
@@ -3418,7 +3488,14 @@ export async function seedPublicResultProjectionsFromFirestore(
             competitionPath,
             competitorId,
             rawCompetitor,
-            currentRadioSplits
+            currentRadioSplits,
+            projectPublicCourseSplits(
+              mapFirestoreCompetitor(
+                competitorId,
+                rawCompetitor,
+                competitorContext
+              ).validation?.splits
+            )
           );
           if (
             projectionMatches(
@@ -6169,7 +6246,9 @@ export async function recalculateCompetitionFromFirestore(
           startTimeSec: runner.startTimeSec,
           finishTimeSec: runner.finishTimeSec,
           runningTimeSec: runner.runningTimeSec,
-        }
+        },
+        undefined,
+        projectPublicCourseSplits(validation.splits)
       ),
     });
     declareCompetitorMutation({
@@ -6738,6 +6817,9 @@ export async function submitReadoutToFirestore(
               finishTimeSec: encodeNullableSec(updatedCompetitor.finishTimeSec),
               runningTimeSec: encodeNullableSec(updatedCompetitor.runningTimeSec),
               readoutAtIso: updatedCompetitor.readoutAt || '',
+              courseSplits: projectPublicCourseSplits(
+                updatedCompetitor.validation?.splits
+              ),
             },
           }),
         }
@@ -6854,6 +6936,9 @@ export async function submitReadoutToFirestore(
             finishTimeSec: encodeNullableSec(updatedCompetitor.finishTimeSec),
             runningTimeSec: encodeNullableSec(updatedCompetitor.runningTimeSec),
             readoutAtIso: updatedCompetitor.readoutAt || nowIso,
+            courseSplits: projectPublicCourseSplits(
+              updatedCompetitor.validation?.splits
+            ),
           },
         }),
       }

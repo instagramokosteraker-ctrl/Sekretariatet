@@ -1,6 +1,7 @@
 import type {
   Competitor,
   PublicCompetitorResult,
+  PublicCourseSplit,
   RadioSplit,
   RunnerStatus,
 } from '../types/sportident';
@@ -29,6 +30,66 @@ export interface PublicResultDocument extends Record<string, unknown> {
   finishTimeSec: number;
   runningTimeSec: number;
   radioSplits?: RadioSplit[];
+  courseSplits?: PublicCourseSplit[];
+}
+
+export function preservePublicCourseSplits(
+  results: PublicCompetitorResult[],
+  previouslyLoadedResults: PublicCompetitorResult[]
+): PublicCompetitorResult[] {
+  const previousById = new Map(
+    previouslyLoadedResults.map((result) => [result.id, result.courseSplits])
+  );
+  return results.map((result) => {
+    if (result.courseSplits !== undefined || !previousById.has(result.id)) {
+      return result;
+    }
+    return {
+      ...result,
+      courseSplits: previousById.get(result.id),
+    };
+  });
+}
+
+export function projectPublicCourseSplits(value: unknown): PublicCourseSplit[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap<PublicCourseSplit>((candidate) => {
+    if (!candidate || typeof candidate !== 'object') return [];
+    const split = candidate as Record<string, unknown>;
+    const order = boundedInteger(split.order, 1, 129, 0);
+    const controlCode = boundedInteger(split.controlCode, 1, 999, 0);
+    const legSec =
+      split.legSec === null
+        ? null
+        : boundedInteger(split.legSec, 0, 86400, -1);
+    const cumulativeSec =
+      split.cumulativeSec === null
+        ? null
+        : boundedInteger(split.cumulativeSec, 0, 86400, -1);
+    const status = split.status;
+    if (
+      order === 0 ||
+      controlCode === 0 ||
+      !isPublicCourseSplitStatus(status) ||
+      (legSec !== null && legSec < 0) ||
+      (cumulativeSec !== null && cumulativeSec < 0)
+    ) {
+      return [];
+    }
+    return [{
+      order,
+      controlCode,
+      status,
+      legSec,
+      cumulativeSec,
+    }];
+  }).slice(0, 129);
+}
+
+function isPublicCourseSplitStatus(
+  value: unknown
+): value is PublicCourseSplit['status'] {
+  return value === 'OK' || value === 'MISSING' || value === 'BROKEN_CTRL';
 }
 
 export function createPublicResultDocument(
@@ -48,6 +109,7 @@ export function createPublicResultDocument(
     finishTimeSec: encodeSec(competitor.finishTimeSec),
     runningTimeSec: encodeSec(competitor.runningTimeSec),
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
+    courseSplits: projectPublicCourseSplits(competitor.validation?.splits),
   };
 }
 
@@ -66,6 +128,7 @@ export function toPublicCompetitorResult(
     finishTimeSec: competitor.finishTimeSec,
     runningTimeSec: competitor.runningTimeSec,
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
+    courseSplits: projectPublicCourseSplits(competitor.validation?.splits),
   };
 }
 
@@ -73,7 +136,8 @@ export function createPublicResultDocumentFromFirestore(
   competitionId: string,
   competitorId: string,
   data: Record<string, unknown>,
-  radioSplits?: unknown
+  radioSplits?: unknown,
+  courseSplits?: unknown
 ): PublicResultDocument {
   return {
     competitionId,
@@ -90,6 +154,9 @@ export function createPublicResultDocumentFromFirestore(
     ...(radioSplits === undefined
       ? {}
       : { radioSplits: sanitizeRadioSplits(radioSplits) }),
+    ...(courseSplits === undefined
+      ? {}
+      : { courseSplits: projectPublicCourseSplits(courseSplits) }),
   };
 }
 
@@ -115,14 +182,18 @@ export function parsePublicResultDocument(
     finishTimeSec: decodeFirestoreSec(data.finishTimeSec),
     runningTimeSec: decodeFirestoreSec(data.runningTimeSec),
     radioSplits: sanitizeRadioSplits(data.radioSplits),
+    ...(Object.prototype.hasOwnProperty.call(data, 'courseSplits')
+      ? { courseSplits: projectPublicCourseSplits(data.courseSplits) }
+      : {}),
   };
 }
 
 export function toPublicResultCompetitor(
   result: PublicCompetitorResult
 ): Competitor {
+  const { courseSplits, ...publicResult } = result;
   return {
-    ...result,
+    ...publicResult,
     siNumber: 0,
     cardSeries: 'SI-Card 10',
     isRentalCard: false,
@@ -135,6 +206,7 @@ export function toPublicResultCompetitor(
     cardPunches: [],
     rawReadout: null,
     validation: null,
+    publicCourseSplits: projectPublicCourseSplits(courseSplits),
   };
 }
 

@@ -1,6 +1,9 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { SI_CARD_ASSIGNMENT_SCHEMA_VERSION } from '../types/sportident';
-import { createPublicResultDocumentFromFirestore } from '../utils/publicResultProjection';
+import {
+  createPublicResultDocumentFromFirestore,
+  projectPublicCourseSplits,
+} from '../utils/publicResultProjection';
 
 export interface ReadoutAutoCreateActor {
   uid: string;
@@ -30,6 +33,7 @@ export interface ReadoutAutoCreateInput {
     finishTimeSec: number;
     runningTimeSec: number;
     readoutAtIso: string;
+    courseSplits?: unknown;
   };
 }
 
@@ -147,6 +151,7 @@ function validateInput(value: unknown): ReadoutAutoCreateInput {
       finishTimeSec: candidate.finishTimeSec,
       runningTimeSec: candidate.runningTimeSec,
       readoutAtIso: candidate.readoutAtIso,
+      courseSplits: projectPublicCourseSplits(candidate.courseSplits),
     },
   };
 }
@@ -479,7 +484,8 @@ export async function createReadoutCompetitorFromRunnerDb(
             finishTimeSec: input.competitor.finishTimeSec,
             runningTimeSec: input.competitor.runningTimeSec,
           },
-          []
+          [],
+          input.competitor.courseSplits
         ),
         updatedAt: serverTimestamp,
       }

@@ -4,7 +4,10 @@ import {
   type ReadoutReceiptDuplicateCandidate,
 } from '../utils/readoutDuplicate';
 import { declareCompetitorMutation } from '../utils/siAssignmentDiagnostics';
-import { createPublicResultDocumentFromFirestore } from '../utils/publicResultProjection';
+import {
+  createPublicResultDocumentFromFirestore,
+  projectPublicCourseSplits,
+} from '../utils/publicResultProjection';
 
 export interface ReadoutIngestionActor {
   uid: string;
@@ -28,6 +31,7 @@ export interface ReadoutIngestionInput {
     finishTimeSec: number;
     runningTimeSec: number;
     readoutAtIso: string;
+    courseSplits?: unknown;
   };
 }
 
@@ -120,6 +124,7 @@ function validateInput(value: unknown): ReadoutIngestionInput {
       finishTimeSec: candidate.finishTimeSec,
       runningTimeSec: candidate.runningTimeSec,
       readoutAtIso: candidate.readoutAtIso,
+      courseSplits: projectPublicCourseSplits(candidate.courseSplits),
     },
   };
 }
@@ -309,6 +314,7 @@ export async function ingestReadout(
       startTimeSec: input.result.startTimeSec,
       finishTimeSec: input.result.finishTimeSec,
       runningTimeSec: input.result.runningTimeSec,
+      courseSplits: input.result.courseSplits,
     };
 
     transaction.update(competitorRef, {
@@ -328,7 +334,9 @@ export async function ingestReadout(
         ...createPublicResultDocumentFromFirestore(
           competitionId,
           input.competitorId,
-          updatedCompetitor
+          updatedCompetitor,
+          undefined,
+          input.result.courseSplits
         ),
         updatedAt: serverTimestamp,
       },

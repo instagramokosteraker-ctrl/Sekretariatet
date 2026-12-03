@@ -166,6 +166,14 @@ export interface SplitLegResult {
   cumulativeBehindSec?: number | null;
 }
 
+export interface PublicCourseSplit {
+  order: number;
+  controlCode: number;
+  status: SplitLegResult['status'];
+  legSec: number | null;
+  cumulativeSec: number | null;
+}
+
 export interface ReadoutValidation {
   ok: boolean;
   matchedCourseId: string | null;
@@ -217,6 +225,7 @@ export interface Competitor {
   lastSeenTimeSec: number | null;
   readoutAt: string | null;
   radioSplits: RadioSplit[];
+  publicCourseSplits?: PublicCourseSplit[];
   cardPunches: CardPunch[];
   rawReadout?: RawCardReadoutArchive | null;
   validation: ReadoutValidation | null;
@@ -508,6 +517,7 @@ export interface PublicCompetitorResult {
   finishTimeSec: number | null;
   runningTimeSec: number | null;
   radioSplits: RadioSplit[];
+  courseSplits?: PublicCourseSplit[];
 }
 
 export interface PublicCompetitionMetadata {

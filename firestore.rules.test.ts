@@ -1968,6 +1968,13 @@ export async function runPublicProjectionRulesSuite(): Promise<void> {
         finishTimeSec: -1,
         runningTimeSec: -1,
         radioSplits: [],
+        courseSplits: [{
+          order: 1,
+          controlCode: 31,
+          status: 'OK',
+          legSec: 90,
+          cumulativeSec: 90,
+        }],
         updatedAt: serverTimestamp(),
       })
     );
@@ -1980,6 +1987,19 @@ export async function runPublicProjectionRulesSuite(): Promise<void> {
     await assertFails(
       projectionRef.update({
         siNumber: 12345678,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      projectionRef.update({
+        courseSplits: [{
+          order: 1,
+          controlCode: 31,
+          status: 'OK',
+          legSec: 90,
+          cumulativeSec: 90,
+          punchTimeSec: 36100,
+        }],
         updatedAt: serverTimestamp(),
       })
     );

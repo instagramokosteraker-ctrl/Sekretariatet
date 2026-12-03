@@ -1851,6 +1851,43 @@ service cloud.firestore {
       }
 
       match /publicResults/{competitorId} {
+        function validPublicCourseSplit(split) {
+          return split is map &&
+            split.keys().hasAll([
+              'order',
+              'controlCode',
+              'status',
+              'legSec',
+              'cumulativeSec'
+            ]) &&
+            split.keys().hasOnly([
+              'order',
+              'controlCode',
+              'status',
+              'legSec',
+              'cumulativeSec'
+            ]) &&
+            split.order is int &&
+            split.order >= 1 && split.order <= 129 &&
+            split.controlCode is int &&
+            split.controlCode >= 1 && split.controlCode <= 999 &&
+            split.status in ['OK', 'MISSING', 'BROKEN_CTRL'] &&
+            (split.legSec == null ||
+              (split.legSec is int && split.legSec >= 0 && split.legSec <= 86400)) &&
+            (split.cumulativeSec == null ||
+              (split.cumulativeSec is int &&
+                split.cumulativeSec >= 0 &&
+                split.cumulativeSec <= 86400));
+        }
+
+        function validPublicCourseSplits(data) {
+          return !('courseSplits' in data) ||
+            (data.courseSplits is list &&
+              data.courseSplits.size() <= 129 &&
+              (data.courseSplits.size() == 0 ||
+                validPublicCourseSplit(data.courseSplits[0])));
+        }
+
         function validPublicResult(data) {
           return data.keys().hasAll([
               'competitionId',
@@ -1879,6 +1916,7 @@ service cloud.firestore {
               'finishTimeSec',
               'runningTimeSec',
               'radioSplits',
+              'courseSplits',
               'updatedAt'
             ]) &&
             data.competitionId == competitionId &&
@@ -1907,6 +1945,7 @@ service cloud.firestore {
             data.runningTimeSec >= -1 && data.runningTimeSec <= 86400 &&
             (!('radioSplits' in data) ||
               (data.radioSplits is list && data.radioSplits.size() <= 192)) &&
+            validPublicCourseSplits(data) &&
             data.updatedAt == request.time;
         }
 

@@ -28,6 +28,7 @@ const COMPETITION_SUBCOLLECTIONS = [
   'competitors',
   'siCardAssignments',
   'readoutReceipts',
+  'readoutDeletions',
   'stations',
   'stationPunches',
 ] as const;

@@ -95,7 +95,9 @@ selections and restores LIVE ranking without changing validation or Bom data.
 - **Förenklad vy:** Plac, Name/Club, Start, radio controls and Tid. No ordinary
   controls, Bom or separate Status column.
 - **Sträcka & bom:** Plac, Name/Club, Start, radio and ordinary controls, Tid
-  and Bom. Ordinary controls are readout-only and never projected.
+  and Bom. Ordinary controls display sanitized validated split durations;
+  SI-card identity, raw punches and absolute course-punch timestamps are never
+  projected.
 - Speaker and public class results use the same table and ranking engine.
 
 ## Bom compatibility

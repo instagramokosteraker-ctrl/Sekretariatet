@@ -4,6 +4,7 @@ import {
   addPublicRadioSplit,
   createPublicResultDocument,
   parsePublicResultDocument,
+  preservePublicCourseSplits,
   toPublicCompetitorResult,
   toPublicResultCompetitor,
 } from './publicResultProjection';
@@ -74,6 +75,45 @@ describe('public result projection', () => {
     expect(projection).not.toHaveProperty('cardPunches');
   });
 
+  it('projects leg durations without exposing course punch timestamps', () => {
+    const withSplits: Competitor = {
+      ...competitor,
+      validation: {
+        ...competitor.validation!,
+        splits: [
+          {
+            order: 1,
+            controlCode: 31,
+            label: '(31)',
+            status: 'OK',
+            punchTimeSec: 36120,
+            cumulativeSec: 115,
+            legSec: 115,
+          },
+        ],
+      },
+    };
+
+    expect(createPublicResultDocument('event-1', withSplits).courseSplits).toEqual([
+      {
+        order: 1,
+        controlCode: 31,
+        status: 'OK',
+        legSec: 115,
+        cumulativeSec: 115,
+      },
+    ]);
+    expect(toPublicCompetitorResult(withSplits).courseSplits).toEqual([
+      {
+        order: 1,
+        controlCode: 31,
+        status: 'OK',
+        legSec: 115,
+        cumulativeSec: 115,
+      },
+    ]);
+  });
+
   it('parses a safe projection and adapts it without restoring private fields', () => {
     const parsed = parsePublicResultDocument(
       'runner-1',
@@ -87,6 +127,41 @@ describe('public result projection', () => {
     expect(adapted.validation).toBeNull();
     expect(adapted.rawReadout).toBeNull();
     expect(adapted.cardPunches).toEqual([]);
+    expect(adapted.publicCourseSplits).toEqual([]);
+  });
+
+  it('preserves API splits when older Firestore projections omit the split field', () => {
+    const loadedResult = toPublicCompetitorResult({
+      ...competitor,
+      validation: {
+        ...competitor.validation!,
+        splits: [
+          {
+            order: 1,
+            controlCode: 31,
+            label: '(31)',
+            status: 'OK',
+            punchTimeSec: 36120,
+            cumulativeSec: 115,
+            legSec: 115,
+          },
+        ],
+      },
+    });
+    const firestoreResult = parsePublicResultDocument('runner-1', {
+      competitorId: 'runner-1',
+      status: 'IN_FOREST',
+      bib: 12,
+    })!;
+
+    expect(preservePublicCourseSplits([firestoreResult], [loadedResult])[0].courseSplits)
+      .toEqual(loadedResult.courseSplits);
+    expect(
+      preservePublicCourseSplits(
+        [{ ...firestoreResult, courseSplits: [] }],
+        [loadedResult]
+      )[0].courseSplits
+    ).toEqual([]);
   });
 
   it('keeps API public result rows free of SI-card and validation data', () => {

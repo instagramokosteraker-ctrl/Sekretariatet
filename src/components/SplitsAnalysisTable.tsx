@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownUp, ChevronDown, ChevronUp, Zap } from 'lucide-react';
-import type { CompClass, Course, SIStation } from '../types/sportident';
+import type {
+  CompClass,
+  Course,
+  SIStation,
+  SplitLegResult,
+} from '../types/sportident';
 import type { CompetitorWithEffectiveStatus } from '../utils/effectiveRunnerStatus';
 import {
   formatDurationMmSs,
@@ -31,6 +36,26 @@ function getPlacementTimeClass(rank: number | null | undefined): string {
 function formatSignedDuration(sec: number | null | undefined): string {
   if (sec === null || sec === undefined || !Number.isFinite(sec)) return '—';
   return `${sec >= 0 ? '+' : '−'}${formatDurationMmSs(Math.abs(sec))}`;
+}
+
+function getCourseSplit(
+  runner: CompetitorWithEffectiveStatus,
+  controlCode: number,
+  order: number
+): Partial<SplitLegResult> | undefined {
+  const publicSplit = runner.publicCourseSplits?.find(
+    (split) => split.controlCode === controlCode
+  );
+  if (publicSplit) {
+    return {
+      ...publicSplit,
+      label: `(${controlCode})`,
+      punchTimeSec: null,
+    };
+  }
+  return runner.validation?.splits.find(
+    (split) => split.order === order || split.controlCode === controlCode
+  );
 }
 
 function rankTimes<T>(
@@ -452,7 +477,7 @@ export function SplitsAnalysisTable({
                       !isForked
                         ? officialTimed
                             .map((r) =>
-                              r.validation?.splits.find((s) => s.order === order)?.bestLegSec
+                              getCourseSplit(r, ctrl, order)?.bestLegSec
                             )
                             .find((v) => v !== null && v !== undefined) ?? null
                         : null;
@@ -495,9 +520,7 @@ export function SplitsAnalysisTable({
           >();
           for (const col of isForked ? [] : legColumns) {
             const results = inClass.map((runner) => {
-              const split = runner.validation?.splits.find(
-                (item) => item.order === col.order
-              );
+              const split = getCourseSplit(runner, col.code, col.order);
               const radioSplit = runner.radioSplits.find(
                 (item) => item.controlCode === col.code
               );
@@ -505,8 +528,10 @@ export function SplitsAnalysisTable({
                 radioSplit?.runningTimeSec ?? split?.cumulativeSec ?? null;
               const previousCode = course?.controls[col.order - 2];
               const previousSplit = previousCode
-                ? runner.validation?.splits.find(
-                    (item) => item.controlCode === previousCode
+                ? getCourseSplit(
+                    runner,
+                    previousCode,
+                    course?.controls.indexOf(previousCode) ?? -1
                   )
                 : undefined;
               const previousRadioSplit = previousCode
@@ -927,9 +952,7 @@ export function SplitsAnalysisTable({
                                   )
                                 : undefined;
                               if (isForked) {
-                                const split = r.validation?.splits.find(
-                                  (item) => item.controlCode === col.code
-                                );
+                                const split = getCourseSplit(r, col.code, col.order);
                                 const passageTime =
                                   radioSplit?.runningTimeSec ?? split?.cumulativeSec ?? null;
                                 return (
@@ -955,9 +978,7 @@ export function SplitsAnalysisTable({
                                   </td>
                                 );
                               }
-                              const sp = r.validation?.splits.find(
-                                (s) => s.order === col.order
-                              );
+                              const sp = getCourseSplit(r, col.code, col.order);
                               const controlResult = controlResults
                                 .get(col.code)
                                 ?.get(r.id);

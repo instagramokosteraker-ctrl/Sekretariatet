@@ -23,6 +23,7 @@ import type {
 import type { ReadoutReassignmentAuditEntry } from '../types/readoutReassignment';
 import type { OfflineQueueSnapshot } from '../services/offlineReadoutQueue';
 import {
+  isEligibleProcessedMpReadoutDeletion,
   isEligibleUnknownReadoutDeletion,
   isEligibleWrongCompetitorReadout,
   readoutHistoryStore,
@@ -79,6 +80,9 @@ interface ReadoutDashboardProps {
     competitorId: string,
     reason: string
   ) => Promise<string | null>;
+  onDeleteProcessedMpReadout: (
+    record: ReadoutHistoryRecord
+  ) => Promise<void>;
   onResolveUnknownCard: (
     record: ReadoutHistoryRecord | null,
     siNumber: number,
@@ -133,6 +137,7 @@ export function ReadoutDashboard({
   onApplyResultReassignment,
   onLoadResultReassignmentAudits,
   onApproveManualResult,
+  onDeleteProcessedMpReadout,
   onResolveUnknownCard,
   offlineSnap,
   serialStatus,
@@ -738,6 +743,30 @@ export function ReadoutDashboard({
         error instanceof Error ? error.message : 'Avläsningen kunde inte raderas.';
       setReadoutDeleteError(message);
       console.error('Could not delete the unknown readout from local history:', error);
+    } finally {
+      setReadoutDeleteBusyId(null);
+    }
+  };
+
+  const handleDeleteProcessedMpReadout = async (
+    record: ReadoutHistoryRecord
+  ) => {
+    if (!isEligibleProcessedMpReadoutDeletion(record)) return;
+    const confirmed = window.confirm(
+      `Ta bort MP-resultatet från avläsning nr ${record.captureSequence} (SI ${formatSiNumber(record.readout.siNumber)})? Om löparen skapades automatiskt från avläsningen tas löparposten också bort ur tävlingen. Annars behålls anmälan utan resultat. Mottagningskvittot sparas för spårbarhet.`
+    );
+    if (!confirmed) return;
+
+    setReadoutDeleteBusyId(record.clientReadoutId);
+    setReadoutDeleteError(null);
+    try {
+      await onDeleteProcessedMpReadout(record);
+      setSelectedReadoutId(null);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'MP-avläsningen kunde inte raderas.';
+      setReadoutDeleteError(message);
+      console.error('Could not remove the processed MP readout:', error);
     } finally {
       setReadoutDeleteBusyId(null);
     }
@@ -1512,6 +1541,26 @@ export function ReadoutDashboard({
                 {readoutDeleteBusyId === selectedReadout.clientReadoutId
                   ? 'Raderar…'
                   : 'Radera avläsning'}
+              </button>
+            </div>
+          )}
+          {isEligibleProcessedMpReadoutDeletion(selectedReadout) && (
+            <div className="border-t border-slate-200 px-4 py-3 dark:border-slate-800">
+              {readoutDeleteError && (
+                <p role="alert" className="mb-2 text-xs text-red-700 dark:text-red-300">
+                  {readoutDeleteError}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={readoutDeleteBusyId === selectedReadout.clientReadoutId}
+                onClick={() => void handleDeleteProcessedMpReadout(selectedReadout)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/30"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {readoutDeleteBusyId === selectedReadout.clientReadoutId
+                  ? 'Raderar…'
+                  : 'Radera MP-avläsning'}
               </button>
             </div>
           )}

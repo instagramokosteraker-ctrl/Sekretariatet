@@ -38,7 +38,10 @@ import {
   subscribePublicResultsFromFirestore,
 } from '../firebase';
 import type { PublicCompetitionTab } from '../utils/competitionNavigation';
-import { toPublicResultCompetitor } from '../utils/publicResultProjection';
+import {
+  preservePublicCourseSplits,
+  toPublicResultCompetitor,
+} from '../utils/publicResultProjection';
 import { mergePublicCompetitionSummaries } from '../utils/publicCompetitionSummaries';
 import { getEffectiveCompetitionStatus } from '../utils/competitionLifecycle';
 
@@ -296,9 +299,13 @@ export function PublicPortalView({
       selectedClassId === 'ALL' ? null : selectedClassId,
       (results) => {
         setRaceData((current) =>
-          current?.competition.id === activeCompetitionId
-            ? { ...current, competitors: results }
-            : current
+          {
+            if (current?.competition.id !== activeCompetitionId) return current;
+            return {
+              ...current,
+              competitors: preservePublicCourseSplits(results, current.competitors),
+            };
+          }
         );
       },
       (error) => {

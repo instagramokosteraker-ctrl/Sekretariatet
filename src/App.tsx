@@ -89,6 +89,7 @@ import {
   getLatestReadoutId,
   createDuplicateReadoutHistoryUpdate,
   getWrongCompetitorIssueUpdateForFailure,
+  isEligibleProcessedMpReadoutDeletion,
   isEligibleWrongCompetitorReadout,
   readoutHistoryStore,
   sortReadoutHistory,
@@ -1262,6 +1263,76 @@ export default function App() {
       throw error;
     }
   }, []);
+
+  const deleteProcessedMpReadout = useCallback(
+    async (record: ReadoutHistoryRecord) => {
+      const currentRecord = readoutHistoryStore.getRecord(record.clientReadoutId);
+      if (
+        !currentRecord ||
+        currentRecord.eventId !== activeEventId ||
+        !isEligibleProcessedMpReadoutDeletion(currentRecord)
+      ) {
+        throw new Error('Endast en synkroniserad och okorrigerad MP-avläsning kan raderas.');
+      }
+
+      const storageKey = [
+        'readout-deletion',
+        activeEventId,
+        record.clientReadoutId,
+      ].join(':');
+      const storedOperationId = localStorage.getItem(storageKey);
+      const operationId =
+        storedOperationId && /^readout-delete-[a-zA-Z0-9_-]+$/.test(storedOperationId)
+          ? storedOperationId
+          : `readout-delete-${crypto.randomUUID()}`;
+      if (operationId !== storedOperationId) {
+        localStorage.setItem(storageKey, operationId);
+      }
+
+      const response = await apiFetch(
+        `/api/firestore/competitions/${encodeURIComponent(activeEventId)}/readouts/${encodeURIComponent(record.clientReadoutId)}/delete`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ operationId }),
+        }
+      );
+      await readApiResponseJson<{
+        status: 'DELETED' | 'REPLAYED';
+        competitorRemoved: boolean;
+      }>(response, 'MP-avläsningen kunde inte raderas.');
+
+      const cloudSnapshot = await loadFullSeasonFromFirestore({
+        competitionId: activeEventId,
+        includeRunnerDb: false,
+      });
+      const event = cloudSnapshot?.events.find(
+        (candidate) => candidate.competition.id === activeEventId
+      );
+      if (!event) {
+        throw new Error('Avläsningen raderades, men tävlingen kunde inte läsas in igen.');
+      }
+
+      setCompetitors(event.competitors);
+      const finishedCount = event.competitors.filter((competitor) =>
+        ['OK', 'MP', 'PRELIMINARY_FIN'].includes(competitor.status)
+      ).length;
+      setCompetitionsList((current) =>
+        current.map((competition) =>
+          competition.id === activeEventId
+            ? {
+                ...competition,
+                competitorCount: event.competitors.length,
+                finishedCount,
+              }
+            : competition
+        )
+      );
+      await readoutHistoryStore.removeReadoutFromHistory(record.clientReadoutId);
+      localStorage.removeItem(storageKey);
+    },
+    [activeEventId]
+  );
 
   const loadResultReassignmentAudits = useCallback(
     async (readoutId: string): Promise<ReadoutReassignmentAuditEntry[]> => {
@@ -4462,6 +4533,7 @@ export default function App() {
                         : 'Resultatet kunde inte godkännas manuellt.';
                     }
                   }}
+                  onDeleteProcessedMpReadout={deleteProcessedMpReadout}
                   onResolveUnknownCard={(record, siNumber, details) =>
                     handleCreateDirectEntry({
                       siNumber,

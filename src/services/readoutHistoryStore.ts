@@ -101,6 +101,21 @@ export function isEligibleUnknownReadoutDeletion(
   );
 }
 
+export function isEligibleProcessedMpReadoutDeletion(
+  record: ReadoutHistoryRecord
+): boolean {
+  return (
+    record.deliveryState === 'SYNCED' &&
+    record.readoutState === 'PROCESSED' &&
+    record.receiptStatus === 'PROCESSED' &&
+    record.resultStatus === 'MP' &&
+    record.eventId !== null &&
+    record.competitorId !== null &&
+    record.correctionOperationId === null &&
+    record.correctionAudit.length === 0
+  );
+}
+
 export type ReadoutHistoryUpdate = Partial<
   Pick<
     ReadoutHistoryRecord,
@@ -388,11 +403,15 @@ class ReadoutHistoryStore {
       throw new Error('Endast synkroniserade okända brickavläsningar kan raderas.');
     }
 
-    const database = await this.openDatabase();
     const currentRecord = this.getRecord(clientReadoutId);
     if (!currentRecord || !isEligibleUnknownReadoutDeletion(currentRecord)) {
       throw new Error('Avläsningen kan inte längre raderas.');
     }
+    await this.removeReadoutFromHistory(clientReadoutId);
+  }
+
+  public async removeReadoutFromHistory(clientReadoutId: string): Promise<void> {
+    const database = await this.openDatabase();
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(RECORD_STORE, 'readwrite');
       transaction.objectStore(RECORD_STORE).delete(clientReadoutId);
