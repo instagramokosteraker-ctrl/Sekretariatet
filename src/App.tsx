@@ -170,7 +170,9 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { AuthGateView } from './components/AuthGateView';
 import { AccessControlView } from './components/AccessControlView';
 import { applyClubThemeToDocument } from './utils/clubTheme';
+import { getEffectiveCompetitionStatus } from './utils/competitionLifecycle';
 import { getReadoutFeedbackTone } from './utils/readoutAudioFeedback';
+import { useCompetitionLifecycleClock } from './hooks/useCompetitionLifecycleClock';
 import {
   buildPublicCompetitionUrl,
   buildSecretariatUrl,
@@ -825,6 +827,26 @@ export default function App() {
     zeroTimeStr: '18:00:00',
     zeroTimeSec: 18 * 3600,
   });
+  const lifecycleInputs = useMemo(
+    () => [competition, ...competitionsList],
+    [competition, competitionsList]
+  );
+  const lifecycleNowMs = useCompetitionLifecycleClock(lifecycleInputs);
+  const displayCompetition = useMemo(
+    () => ({
+      ...competition,
+      status: getEffectiveCompetitionStatus(competition, lifecycleNowMs),
+    }),
+    [competition, lifecycleNowMs]
+  );
+  const displayCompetitionsList = useMemo(
+    () =>
+      competitionsList.map((item) => ({
+        ...item,
+        status: getEffectiveCompetitionStatus(item, lifecycleNowMs),
+      })),
+    [competitionsList, lifecycleNowMs]
+  );
   const [courses, setCourses] = useState<Course[]>([]);
   const [classes, setClasses] = useState<CompClass[]>([]);
   const [stations, setStations] = useState<SIStation[]>([]);
@@ -1791,6 +1813,7 @@ export default function App() {
               id: e.competition.id,
               shortCode: e.competition.shortCode,
               status: e.competition.status,
+              statusOverride: e.competition.statusOverride,
               name: e.competition.name,
               organizer: e.competition.organizer,
               date: e.competition.date,
@@ -2265,7 +2288,9 @@ export default function App() {
       ...(patch.status ? { statusOverride: true } : {}),
     };
     setCompetitionsList((current) =>
-      current.map((item) => (item.id === eventId ? { ...item, ...patch } : item))
+      current.map((item) =>
+        item.id === eventId ? { ...item, ...savedPatch } : item
+      )
     );
     if (activeEventId === eventId) {
       setCompetition((current) => ({ ...current, ...savedPatch }));
@@ -3090,7 +3115,7 @@ export default function App() {
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((d) => !d)}
         preferredPublicShortCode={lastPublicShortCode}
-        competitions={competitionsList.map((c) => ({
+        competitions={displayCompetitionsList.map((c) => ({
           id: c.id,
           shortCode: c.shortCode,
           name: c.name,
@@ -3115,8 +3140,8 @@ export default function App() {
   const isOfficialSession = authSession.user.sessionKind !== 'ADMIN';
   const isAdminSession = authSession.user.sessionKind === 'ADMIN';
   const sidebarCompetition =
-    competitionsList.find((item) => item.id === activeEventId) ??
-    (isEmptySeason ? competitionsList[0] : undefined);
+    displayCompetitionsList.find((item) => item.id === activeEventId) ??
+    (isEmptySeason ? displayCompetitionsList[0] : undefined);
   const sidebarIsEmptySeason = isEmptySeason && !sidebarCompetition;
   const effectiveRoleMode: OfficialRoleMode = isOfficialSession
     ? (authSession.user.officialRole as OfficialRoleMode)
@@ -3903,7 +3928,7 @@ export default function App() {
               {activeTab === 'competition_settings' && (
                 <CompetitionSettingsView
                   isAdmin={isAdminSession}
-                  competition={competition}
+                  competition={displayCompetition}
                   availableSeriesNames={availableSeriesNames}
                   eventor={eventor}
                   runnerDbCount={runnerDb.length}
@@ -3920,7 +3945,15 @@ export default function App() {
                     setCompetitionsList((current) =>
                       current.map((item) =>
                         item.id === activeEventId
-                          ? { ...item, ...(patch.status ? { status: patch.status } : {}) }
+                          ? {
+                              ...item,
+                              ...(patch.status
+                                ? {
+                                    status: patch.status,
+                                    statusOverride: true,
+                                  }
+                                : {}),
+                            }
                           : item
                       )
                     );
@@ -4504,7 +4537,7 @@ export default function App() {
 
               {activeTab === 'start_corral' && (
                 <StartCorralView
-                  competition={competition}
+                  competition={displayCompetition}
                   classes={classes}
                   competitors={competitors}
                   runnerDb={runnerDb}
@@ -4610,7 +4643,7 @@ export default function App() {
 
               {activeTab === 'forest' && (
                 <ForestSafetyView
-                  competition={competition}
+                  competition={displayCompetition}
                   competitors={competitors}
                   classes={classes}
                   zeroTimeSec={competition.zeroTimeSec}
@@ -4628,7 +4661,7 @@ export default function App() {
 
               {activeTab === 'results' && (
                 <SpeakerResultsView
-                  competition={competition}
+                  competition={displayCompetition}
                   courses={courses}
                   classes={classes}
                   competitors={competitors}
@@ -4961,7 +4994,7 @@ export default function App() {
 
               {activeTab === 'draw' && (
                 <DrawView
-                  competition={competition}
+                  competition={displayCompetition}
                   courses={courses}
                   classes={classes}
                   competitors={competitors}
@@ -5299,7 +5332,7 @@ export default function App() {
               {activeTab === 'hardware' && (
                 <HardwareStationsView
                   isAdmin={isAdminSession}
-                  competition={competition}
+                  competition={displayCompetition}
                   courses={courses}
                   classes={classes}
                   competitors={competitors}
@@ -5564,7 +5597,7 @@ export default function App() {
                   key={activeTab === 'season' ? 'season' : 'access'}
                   view={activeTab === 'season' ? 'events' : 'admin'}
                   activeEventId={activeEventId}
-                  competitionsList={competitionsList}
+                  competitionsList={displayCompetitionsList}
                   clubSettings={clubSettings}
                   seriesStandings={seriesStandings}
                   currentUser={authSession.user}

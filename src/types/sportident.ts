@@ -88,6 +88,7 @@ export interface CompetitionSummary {
   competitionId?: string;
   shortCode: string;
   status: EventLifecycleStatus;
+  statusOverride?: boolean;
   name: string;
   organizer: string;
   date: string;

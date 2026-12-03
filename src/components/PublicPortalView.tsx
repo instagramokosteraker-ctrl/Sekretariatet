@@ -22,6 +22,7 @@ import {
   formatSecondsAsClock,
 } from '../services/sportidentProtocol';
 import { useEffectiveCompetitors } from '../hooks/useEffectiveCompetitors';
+import { useCompetitionLifecycleClock } from '../hooks/useCompetitionLifecycleClock';
 import { SplitsAnalysisTable } from './SplitsAnalysisTable';
 import { RunnerSplitCardModal } from './RunnerSplitCardModal';
 import { RunnerStatusIndicator } from './StatusLabels';
@@ -39,6 +40,7 @@ import {
 import type { PublicCompetitionTab } from '../utils/competitionNavigation';
 import { toPublicResultCompetitor } from '../utils/publicResultProjection';
 import { mergePublicCompetitionSummaries } from '../utils/publicCompetitionSummaries';
+import { getEffectiveCompetitionStatus } from '../utils/competitionLifecycle';
 
 interface PublicPortalViewProps {
   shortCode: string | null;
@@ -89,10 +91,6 @@ export function PublicPortalView({
   const publicCompetitors = useMemo(
     () => (raceData?.competitors ?? []).map(toPublicResultCompetitor),
     [raceData?.competitors]
-  );
-  const effectiveCompetitors = useEffectiveCompetitors(
-    publicCompetitors,
-    raceData?.competition ?? null
   );
 
   const [activeTab, setActiveTab] = useState<PublicEventTab>(publicTab);
@@ -163,6 +161,39 @@ export function PublicPortalView({
       firestoreCompetitionsList
     );
   }, [apiCompetitionsList, firestoreCompetitionsList]);
+  const lifecycleInputs = useMemo(
+    () => [
+      ...competitionsList,
+      ...(raceData ? [raceData.competition] : []),
+    ],
+    [competitionsList, raceData]
+  );
+  const lifecycleNowMs = useCompetitionLifecycleClock(lifecycleInputs);
+  const displayCompetitionsList = useMemo(
+    () =>
+      competitionsList.map((item) => ({
+        ...item,
+        status: getEffectiveCompetitionStatus(item, lifecycleNowMs),
+      })),
+    [competitionsList, lifecycleNowMs]
+  );
+  const displayRaceCompetition = useMemo(
+    () =>
+      raceData
+        ? {
+            ...raceData.competition,
+            status: getEffectiveCompetitionStatus(
+              raceData.competition,
+              lifecycleNowMs
+            ),
+          }
+        : null,
+    [lifecycleNowMs, raceData]
+  );
+  const effectiveCompetitors = useEffectiveCompetitors(
+    publicCompetitors,
+    displayRaceCompetition
+  );
 
   const loadData = useCallback(async () => {
     try {
@@ -428,9 +459,9 @@ export function PublicPortalView({
   // VIEW A: SEASON OVERVIEW (/publik)
   // ============================================================================
   if (!isRacePage) {
-    const liveList = competitionsList.filter((c) => c.status === 'LIVE');
-    const upcomingList = competitionsList.filter((c) => c.status === 'UPCOMING');
-    const completedList = competitionsList.filter((c) => c.status === 'COMPLETED');
+    const liveList = displayCompetitionsList.filter((c) => c.status === 'LIVE');
+    const upcomingList = displayCompetitionsList.filter((c) => c.status === 'UPCOMING');
+    const completedList = displayCompetitionsList.filter((c) => c.status === 'COMPLETED');
 
     const activeSeriesBundle =
       seasonSeriesStandings.find((b) => b.seriesName === selectedSeriesName) ??

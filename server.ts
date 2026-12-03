@@ -2034,6 +2034,7 @@ function buildCompetitionsSummaryList(seasonDb: SeasonDatabase): CompetitionSumm
       id: ev.competition.id,
       shortCode: ev.competition.shortCode,
       status: resolveEffectiveCompetitionStatus(ev, now),
+      statusOverride: Boolean(ev.competition.statusOverride),
       name: ev.competition.name,
       organizer: ev.competition.organizer,
       date: ev.competition.date,

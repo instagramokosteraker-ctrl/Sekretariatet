@@ -7814,6 +7814,7 @@ export async function loadPublicCompetitionSummariesFromFirestore(): Promise<
         competitionId: competitionSnapshot.id,
         shortCode: typeof data.shortCode === 'string' ? data.shortCode : '',
         status,
+        statusOverride: Boolean(data.statusOverride),
         name: typeof data.name === 'string' ? data.name : 'Tävling',
         organizer: typeof data.organizer === 'string' ? data.organizer : '',
         date:
@@ -7915,6 +7916,7 @@ export function subscribePublicCompetitionSummaries(
       competitionId: docId,
       shortCode: data.shortCode ?? '',
       status,
+      statusOverride: Boolean(data.statusOverride),
       name: data.name ?? '',
       organizer: data.organizer ?? '',
       date: data.date ?? '',
