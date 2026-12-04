@@ -91,4 +91,61 @@ describe('RunnerSplitCardModal', () => {
     expect(markup).toContain('Idealtid 03:20');
     expect(markup).toContain('1 st');
   });
+
+  it('shows the same analysis from readout validation in the secretariat view', () => {
+    const secretariatRunner: CompetitorWithOptionalEffectiveStatus = {
+      ...runner,
+      publicTotalTimeLossSec: undefined,
+      publicIdealTimeSec: undefined,
+      publicMistakeFreeTimeSec: undefined,
+      publicCourseSplits: undefined,
+      validation: {
+        ok: true,
+        matchedCourseId: 'course-1',
+        matchedCourseName: 'Bana 1',
+        missingControls: [],
+        extraControls: [],
+        totalTimeLossSec: 40,
+        idealTimeSec: 180,
+        mistakeFreeTimeSec: 200,
+        splits: [
+          {
+            order: 1,
+            controlCode: 31,
+            label: '(31)',
+            status: 'OK',
+            punchTimeSec: 36140,
+            cumulativeSec: 140,
+            legSec: 140,
+            legRank: 2,
+            timeLossSec: 40,
+          },
+          {
+            order: 2,
+            controlCode: 32,
+            label: '(32)',
+            status: 'OK',
+            punchTimeSec: 36240,
+            cumulativeSec: 240,
+            legSec: 100,
+            legRank: 1,
+          },
+        ],
+      },
+    };
+    const markup = renderToStaticMarkup(
+      <RunnerSplitCardModal
+        runner={secretariatRunner}
+        compClass={compClass}
+        course={course}
+        classCompetitors={[secretariatRunner]}
+        onClose={() => {}}
+      />
+    );
+
+    expect(markup).toContain('+00:40');
+    expect(markup).toContain('03:20');
+    expect(markup).toContain('Idealtid 03:00');
+    expect(markup).toContain('1 st');
+  });
 });

@@ -135,6 +135,7 @@ describe('SplitsAnalysisTable', () => {
 
     expect(shortTable.match(/<col(?:\s|>)/g)).toHaveLength(7);
     expect(shortTable).toContain('w-max table-fixed');
+    expect(shortTable).toContain('w-20 sm:w-24');
     expect(shortTable).not.toContain('min-w-full');
   });
 

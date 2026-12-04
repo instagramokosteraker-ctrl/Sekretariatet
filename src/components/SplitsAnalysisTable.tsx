@@ -607,11 +607,7 @@ export function SplitsAnalysisTable({
               ) : (
                 <div className="overflow-x-auto">
                   <table
-                    className={`${
-                      selectedClassId === 'ALL'
-                        ? 'w-max'
-                        : 'w-max min-w-full'
-                    } table-fixed text-left border-collapse text-xs`}
+                    className="w-max table-fixed text-left border-collapse text-xs"
                   >
                     <colgroup>
                       <col
@@ -619,29 +615,33 @@ export function SplitsAnalysisTable({
                       />
                       <col
                         className={
-                          detailedView ? 'w-56' : 'w-[9rem] sm:w-56'
+                          detailedView ? 'w-36 sm:w-56' : 'w-[9rem] sm:w-56'
                         }
                       />
                       <col
                         className={
-                          detailedView ? 'w-[6.5rem]' : 'w-[5.25rem] sm:w-[6.5rem]'
+                          detailedView
+                            ? 'w-20 sm:w-[6.5rem]'
+                            : 'w-[5.25rem] sm:w-[6.5rem]'
                         }
                       />
                       {Array.from({ length: visibleLegColumns.length }, (_, index) => (
-                        <col key={`leg-${index}`} className="w-24" />
+                        <col key={`leg-${index}`} className="w-20 sm:w-24" />
                       ))}
                       <col
                         className={
-                          detailedView ? 'w-[6.5rem]' : 'w-[5.25rem] sm:w-[6.5rem]'
+                          detailedView
+                            ? 'w-20 sm:w-[6.5rem]'
+                            : 'w-[5.25rem] sm:w-[6.5rem]'
                         }
                       />
                       {detailedView && (
                         <>
-                          <col className="w-24" />
+                          <col className="w-0 sm:w-24" />
                           {isRogaining ? (
                             <>
-                              <col className="w-20" />
-                              <col className="w-24" />
+                              <col className="w-0 sm:w-20" />
+                              <col className="w-0 md:w-24" />
                               <col className="w-20" />
                             </>
                           ) : (

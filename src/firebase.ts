@@ -30,6 +30,7 @@ import {
   type Transaction,
 } from 'firebase/firestore';
 import { applyEmergencyTimeOffsets, validateCompetitorReadout } from './utils/readoutValidation';
+import { recomputeSplitRanks } from './utils/splitAnalysis';
 import {
   buildCompetitorDeletionImpact,
   type CompetitorDeletionImpact,
@@ -2863,6 +2864,7 @@ export async function loadFullSeasonFromFirestore(options?: {
       }
       handleFirestoreError(err, OperationType.LIST, `competitions/${competitionId}/competitors`);
     }
+    recomputeSplitRanks(competitors, classes);
 
     const statusRaw = String(compDocData.status || 'LIVE');
     const status: EventLifecycleStatus =
@@ -3005,16 +3007,18 @@ export function subscribeCompetitorsFromFirestore(
   return onSnapshot(
     collection(db, 'competitions', competitionPath, 'competitors'),
     (snapshot) => {
-      onCompetitors(
-        snapshot.docs
-          .map((competitorDoc) =>
-            mapFirestoreCompetitor(
-              competitorDoc.id,
-              competitorDoc.data() as Record<string, unknown>,
-              context
-            )
+      const competitors = snapshot.docs
+        .map((competitorDoc) =>
+          mapFirestoreCompetitor(
+            competitorDoc.id,
+            competitorDoc.data() as Record<string, unknown>,
+            context
           )
-          .sort((left, right) => left.bib - right.bib)
+        )
+        .sort((left, right) => left.bib - right.bib);
+      recomputeSplitRanks(competitors, context.classes);
+      onCompetitors(
+        competitors
       );
     },
     (error) => onError(error)
@@ -6264,6 +6268,36 @@ export async function recalculateCompetitionFromFirestore(
       identityAffecting: false,
     });
     recalculatedCount += 1;
+  }
+
+  recomputeSplitRanks(competitors, event.classes);
+  const competitorsById = new Map(
+    competitors.map((competitor) => [competitor.id, competitor])
+  );
+  for (const update of updates) {
+    const runner = competitorsById.get(update.competitorId);
+    if (!runner) continue;
+    const validation = runner.validation;
+    update.publicResultData = createPublicResultDocumentFromFirestore(
+      context.competitionId,
+      runner.id,
+      {
+        bib: runner.bib,
+        fullName: runner.fullName,
+        club: runner.club,
+        classId: runner.classId,
+        status: runner.status,
+        allocatedStartSec: runner.allocatedStartSec,
+        startTimeSec: runner.startTimeSec,
+        finishTimeSec: runner.finishTimeSec,
+        runningTimeSec: runner.runningTimeSec,
+        idealTimeSec: validation?.idealTimeSec,
+        mistakeFreeTimeSec: validation?.mistakeFreeTimeSec,
+      },
+      undefined,
+      projectPublicCourseSplits(validation?.splits),
+      validation?.totalTimeLossSec
+    );
   }
 
   const finishedCount = competitors.filter((runner) =>
