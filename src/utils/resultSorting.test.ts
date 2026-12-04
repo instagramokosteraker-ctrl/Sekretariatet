@@ -249,6 +249,50 @@ describe('sortCompetitorsByResult', () => {
     ).toEqual(['fast-actual', 'slow-actual', 'emil', 'jocke']);
   });
 
+  it('sorts public course splits by cumulative time instead of finish time', () => {
+    const makePublicRunner = (
+      id: string,
+      runningTimeSec: number,
+      cumulativeSec: number | null
+    ): CompetitorWithOptionalEffectiveStatus => ({
+      ...makeCompetitor(id, 'OK', {
+        runningTimeSec,
+        finishTimeSec: START + runningTimeSec,
+      }),
+      validation: null,
+      publicCourseSplits:
+        cumulativeSec === null
+          ? []
+          : [
+              {
+                order: 3,
+                controlCode: 36,
+                status: 'OK',
+                legSec: null,
+                cumulativeSec,
+              },
+            ],
+    });
+    const rows = [
+      makePublicRunner('slow-at-control', 500, 3540),
+      makePublicRunner('missing-control-time', 400, null),
+      makePublicRunner('fast-at-control', 600, 3469),
+    ];
+
+    expect(
+      sortCompetitorsByResult(
+        rows,
+        ['slow-at-control', 'fast-at-control', 'missing-control-time'],
+        { kind: 'ordinary', order: 3 },
+        sortOptions
+      ).map((row) => row.id)
+    ).toEqual([
+      'fast-at-control',
+      'slow-at-control',
+      'missing-control-time',
+    ]);
+  });
+
   it('keeps checked runners with computed IN_FOREST status in the active group', () => {
     const overdueChecked = makeCompetitor('overdue-checked', 'CHECKED', {
       effectiveStatus: 'IN_FOREST',

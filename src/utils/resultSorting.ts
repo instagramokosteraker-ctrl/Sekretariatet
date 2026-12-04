@@ -153,9 +153,14 @@ function getSelectedTime(
       : null;
   }
   if (sortMode.kind === 'ordinary') {
-    const time = competitor.validation?.splits.find(
-      (split) => split.order === sortMode.order
-    )?.cumulativeSec;
+    const split =
+      competitor.publicCourseSplits?.find(
+        (candidate) => candidate.order === sortMode.order
+      ) ??
+      competitor.validation?.splits.find(
+        (candidate) => candidate.order === sortMode.order
+      );
+    const time = split?.cumulativeSec;
     return time !== null && time !== undefined && Number.isFinite(time)
       ? time
       : null;
