@@ -215,6 +215,15 @@ describe('SplitsAnalysisTable', () => {
     );
     expect(markup).toContain('+00:43');
     expect(markup).toContain('+00:18 bom');
+    expect(markup).toContain(
+      '<span class="text-amber-700 dark:text-amber-400">+00:43</span>'
+    );
+    expect(markup).toContain(
+      '<span class="ml-1 text-[10px] text-amber-700 dark:text-amber-400">+00:18 bom</span>'
+    );
+    expect(markup).toContain(
+      'leading-4 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap align-top'
+    );
     expect(markup.replace(/<[^>]*>/g, '')).toContain(
       '05:00 (1)+00:18 bom05:00 (1)'
     );

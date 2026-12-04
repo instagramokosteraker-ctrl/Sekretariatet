@@ -906,7 +906,7 @@ export function SplitsAnalysisTable({
                             <td className="py-1.5 px-2 whitespace-nowrap">
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1 min-w-0">
-                                  <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                                  <span className="text-slate-900 dark:text-slate-100 truncate">
                                     {r.fullName}
                                   </span>
                                   {isExpanded ? (
@@ -978,7 +978,7 @@ export function SplitsAnalysisTable({
                                     {passageTime !== null ? (
                                       formatDurationMmSs(passageTime)
                                     ) : split?.status === 'MISSING' ? (
-                                      <span className="font-semibold text-red-600 dark:text-red-400">
+                                      <span className="text-red-600 dark:text-red-400">
                                         Saknas
                                       </span>
                                     ) : split?.status === 'BROKEN_CTRL' ? (
@@ -1037,7 +1037,7 @@ export function SplitsAnalysisTable({
                                 return (
                                   <td
                                     key={col.order}
-                                    className="py-2.5 px-2 text-right font-semibold text-red-600 dark:text-red-400 whitespace-nowrap"
+                                    className="py-2.5 px-2 text-right text-red-600 dark:text-red-400 whitespace-nowrap"
                                   >
                                     Saknas
                                   </td>
@@ -1095,7 +1095,7 @@ export function SplitsAnalysisTable({
                                       </span>
                                     )}
                                     {hasBom && (
-                                      <span className="ml-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                                      <span className="ml-1 text-[10px] text-amber-700 dark:text-amber-400">
                                         +{formatDurationMmSs(sp.timeLossSec ?? 0)} bom
                                       </span>
                                     )}
@@ -1194,7 +1194,7 @@ export function SplitsAnalysisTable({
                                     <span className="text-slate-300 dark:text-slate-700">—</span>
                                   )}
                                 </td>
-                                <td className="py-1.5 px-2 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                <td className="py-1.5 px-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                                   {r.validation?.rogainingPoints !== undefined &&
                                   r.validation?.rogainingPoints !== null
                                     ? `${r.validation.rogainingPoints} p`
@@ -1214,7 +1214,7 @@ export function SplitsAnalysisTable({
                                 {totalTimeLossSec !== undefined &&
                                 totalTimeLossSec !== null ? (
                                   totalTimeLossSec > 0 ? (
-                                    <span className="font-semibold text-amber-700 dark:text-amber-400">
+                                    <span className="text-amber-700 dark:text-amber-400">
                                       +{formatDurationMmSs(totalTimeLossSec)}
                                     </span>
                                   ) : (
