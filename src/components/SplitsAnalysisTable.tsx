@@ -252,44 +252,6 @@ export function SplitsAnalysisTable({
         : classes.filter((c) => c.id === selectedClassId),
     [classes, selectedClassId]
   );
-  const maxVisibleLegColumnCount = visibleClasses.reduce((maxCount, cls) => {
-    if (cls.classFormat === 'ROGAINING') {
-      return maxCount;
-    }
-    const course = courses.find((item) => item.id === cls.courseId);
-    const listedForkCourses = courses.filter((item) =>
-      (cls.forkCourseIds ?? []).includes(item.id)
-    );
-    const forkCourses = listedForkCourses.length > 0 ? listedForkCourses : courses;
-    const controlCodes =
-      cls.classFormat === 'FORKED'
-        ? getForkedControlOrder(forkCourses)
-        : course?.controls ?? [];
-    if (controlCodes.length === 0) return maxCount;
-    if (detailedView) return Math.max(maxCount, controlCodes.length);
-
-    const classCompetitors = competitors.filter(
-      (competitor) => competitor.classId === cls.id
-    );
-    const visibleRadioCodes = new Set([
-      ...radioControls
-        .filter(
-          (station) =>
-            station.active &&
-            (station.stationFunction === 'RADIO' ||
-              station.stationFunction === 'PREWARNING') &&
-            controlCodes.includes(station.stationCode)
-        )
-        .map((station) => station.stationCode),
-      ...classCompetitors.flatMap((competitor) =>
-        competitor.radioSplits.map((split) => split.controlCode)
-      ),
-    ]);
-    return Math.max(
-      maxCount,
-      controlCodes.filter((code) => visibleRadioCodes.has(code)).length
-    );
-  }, 0);
 
   const toggleClassSort = (classId: string, nextMode: ResultSortMode) => {
     setSortByClass((prev) => {
@@ -644,7 +606,13 @@ export function SplitsAnalysisTable({
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-max min-w-full table-fixed text-left border-collapse text-xs">
+                  <table
+                    className={`${
+                      selectedClassId === 'ALL'
+                        ? 'w-max'
+                        : 'w-max min-w-full'
+                    } table-fixed text-left border-collapse text-xs`}
+                  >
                     <colgroup>
                       <col
                         className={detailedView ? 'w-10' : 'w-8 sm:w-10'}
@@ -659,7 +627,7 @@ export function SplitsAnalysisTable({
                           detailedView ? 'w-[6.5rem]' : 'w-[5.25rem] sm:w-[6.5rem]'
                         }
                       />
-                      {Array.from({ length: maxVisibleLegColumnCount }, (_, index) => (
+                      {Array.from({ length: visibleLegColumns.length }, (_, index) => (
                         <col key={`leg-${index}`} className="w-24" />
                       ))}
                       <col
@@ -773,12 +741,6 @@ export function SplitsAnalysisTable({
                             </th>
                           );
                         })}
-                        {Array.from(
-                          { length: maxVisibleLegColumnCount - visibleLegColumns.length },
-                          (_, index) => (
-                            <th key={`leg-spacer-${index}`} aria-hidden="true" />
-                          )
-                        )}
                         <th className="py-1.5 px-2 text-right">
                           <button
                             type="button"
@@ -868,10 +830,10 @@ export function SplitsAnalysisTable({
                         const isExpanded = expandedRunnerId === r.id;
                         const totalCols = detailedView
                           ? 4 +
-                            maxVisibleLegColumnCount +
+                            visibleLegColumns.length +
                             1 +
                             (isRogaining ? 3 : 1)
-                          : 4 + maxVisibleLegColumnCount;
+                          : 4 + visibleLegColumns.length;
 
                         return (
                           <React.Fragment key={r.id}>
@@ -1121,16 +1083,6 @@ export function SplitsAnalysisTable({
                                 </td>
                               );
                             })}
-                            {Array.from(
-                              {
-                                length:
-                                  maxVisibleLegColumnCount -
-                                  visibleLegColumns.length,
-                              },
-                              (_, index) => (
-                                <td key={`leg-spacer-${index}`} aria-hidden="true" />
-                              )
-                            )}
 
                             <td className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap align-top">
                               <div

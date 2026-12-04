@@ -144,6 +144,9 @@ export function RunnerSplitCardModal({
     [];
   const totalTimeLossSec =
     val?.totalTimeLossSec ?? runner.publicTotalTimeLossSec;
+  const idealTimeSec = val?.idealTimeSec ?? runner.publicIdealTimeSec;
+  const mistakeFreeTimeSec =
+    val?.mistakeFreeTimeSec ?? runner.publicMistakeFreeTimeSec;
   const legWinsCount =
     splits.filter((s) => s.legRank === 1 && s.status === 'OK').length;
 
@@ -268,10 +271,10 @@ export function RunnerSplitCardModal({
           ) : (
             <>
               <div className="mt-0.5 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {formatDurationMmSs(val?.mistakeFreeTimeSec ?? null)}
+                {formatDurationMmSs(mistakeFreeTimeSec ?? null)}
               </div>
               <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                Idealtid {formatDurationMmSs(val?.idealTimeSec ?? null)}
+                Idealtid {formatDurationMmSs(idealTimeSec ?? null)}
               </div>
             </>
           )}

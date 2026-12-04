@@ -5,6 +5,7 @@ import {
   createPublicResultDocument,
   parsePublicResultDocument,
   preservePublicCourseSplits,
+  projectPublicResultAnalysis,
   toPublicCompetitorResult,
   toPublicResultCompetitor,
 } from './publicResultProjection';
@@ -81,6 +82,8 @@ describe('public result projection', () => {
       validation: {
         ...competitor.validation!,
         totalTimeLossSec: 18,
+        idealTimeSec: 100,
+        mistakeFreeTimeSec: 97,
         splits: [
           {
             order: 1,
@@ -90,6 +93,11 @@ describe('public result projection', () => {
             punchTimeSec: 36120,
             cumulativeSec: 115,
             legSec: 115,
+            legRank: 2,
+            legBehindSec: 18,
+            bestLegSec: 97,
+            cumulativeRank: 1,
+            cumulativeBehindSec: 0,
             timeLossSec: 18,
           },
         ],
@@ -103,10 +111,19 @@ describe('public result projection', () => {
         status: 'OK',
         legSec: 115,
         cumulativeSec: 115,
+        legRank: 2,
+        legBehindSec: 18,
+        bestLegSec: 97,
+        cumulativeRank: 1,
+        cumulativeBehindSec: 0,
         timeLossSec: 18,
       },
     ]);
     expect(createPublicResultDocument('event-1', withSplits).totalTimeLossSec).toBe(18);
+    expect(createPublicResultDocument('event-1', withSplits)).toMatchObject({
+      idealTimeSec: 100,
+      mistakeFreeTimeSec: 97,
+    });
     expect(toPublicCompetitorResult(withSplits).courseSplits).toEqual([
       {
         order: 1,
@@ -114,12 +131,90 @@ describe('public result projection', () => {
         status: 'OK',
         legSec: 115,
         cumulativeSec: 115,
+        legRank: 2,
+        legBehindSec: 18,
+        bestLegSec: 97,
+        cumulativeRank: 1,
+        cumulativeBehindSec: 0,
         timeLossSec: 18,
       },
     ]);
     expect(toPublicCompetitorResult(withSplits).totalTimeLossSec).toBe(18);
+    expect(toPublicCompetitorResult(withSplits)).toMatchObject({
+      idealTimeSec: 100,
+      mistakeFreeTimeSec: 97,
+    });
     expect(toPublicResultCompetitor(toPublicCompetitorResult(withSplits)))
-      .toMatchObject({ publicTotalTimeLossSec: 18 });
+      .toMatchObject({
+        publicTotalTimeLossSec: 18,
+        publicIdealTimeSec: 100,
+        publicMistakeFreeTimeSec: 97,
+        publicCourseSplits: [{ legRank: 2 }],
+      });
+  });
+
+  it('calculates public split wins, estimated Bom and Bom-free times', () => {
+    const makeResult = (
+      id: string,
+      legTimes: number[],
+      runningTimeSec: number
+    ) => {
+      let cumulativeSec = 0;
+      return {
+        id,
+        bib: id === 'winner' ? 1 : 2,
+        fullName: id,
+        club: 'Club',
+        classId: 'class-1',
+        status: 'OK' as const,
+        allocatedStartSec: 36000,
+        startTimeSec: 36000,
+        finishTimeSec: 36000 + runningTimeSec,
+        runningTimeSec,
+        radioSplits: [],
+        courseSplits: legTimes.map((legSec, index) => {
+          cumulativeSec += legSec;
+          return {
+            order: index + 1,
+            controlCode: 31 + index,
+            status: 'OK' as const,
+            legSec,
+            cumulativeSec,
+          };
+        }),
+      };
+    };
+    const analyzed = projectPublicResultAnalysis(
+      [
+        makeResult('winner', [100, 100], 200),
+        makeResult('runner-up', [140, 100], 240),
+      ],
+      [
+        {
+          id: 'class-1',
+          name: 'D21',
+          courseId: 'course-1',
+          allowDirectEntry: false,
+          freeStart: false,
+          autoMatchCourse: false,
+        },
+      ]
+    );
+
+    expect(analyzed[1]).toMatchObject({
+      totalTimeLossSec: 20,
+      idealTimeSec: 200,
+      mistakeFreeTimeSec: 220,
+      courseSplits: [
+        { legRank: 2, timeLossSec: 20 },
+        { legRank: 1, timeLossSec: 0 },
+      ],
+    });
+    expect(
+      toPublicResultCompetitor(analyzed[1]).publicCourseSplits?.filter(
+        (split) => split.legRank === 1
+      )
+    ).toHaveLength(1);
   });
 
   it('parses a safe projection and adapts it without restoring private fields', () => {

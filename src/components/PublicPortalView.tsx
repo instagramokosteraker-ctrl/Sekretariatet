@@ -40,6 +40,7 @@ import {
 import type { PublicCompetitionTab } from '../utils/competitionNavigation';
 import {
   preservePublicCourseSplits,
+  projectPublicResultAnalysis,
   toPublicResultCompetitor,
 } from '../utils/publicResultProjection';
 import { mergePublicCompetitionSummaries } from '../utils/publicCompetitionSummaries';
@@ -257,7 +258,13 @@ export function PublicPortalView({
           setError('Tävlingen eller kortlänken hittades inte.');
           setRaceData(null);
         } else {
-          setRaceData(payload);
+          setRaceData({
+            ...payload,
+            competitors: projectPublicResultAnalysis(
+              payload.competitors,
+              payload.classes
+            ),
+          });
           setApiCompetitionsList(payload.competitionsList);
           if (payload.clubSettings) setSeasonClubSettings(payload.clubSettings);
           if (payload.seriesStandings) setSeasonSeriesStandings(payload.seriesStandings);
@@ -301,9 +308,16 @@ export function PublicPortalView({
         setRaceData((current) =>
           {
             if (current?.competition.id !== activeCompetitionId) return current;
+            const analyzedResults = projectPublicResultAnalysis(
+              results,
+              current.classes
+            );
             return {
               ...current,
-              competitors: preservePublicCourseSplits(results, current.competitors),
+              competitors: preservePublicCourseSplits(
+                analyzedResults,
+                current.competitors
+              ),
             };
           }
         );

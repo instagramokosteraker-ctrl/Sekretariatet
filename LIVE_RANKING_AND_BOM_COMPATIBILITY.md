@@ -19,8 +19,10 @@ existing server recomputation path.
 
 ## Current Bom formula
 
-The implementation is `recomputeAllSplitRanks()` in
-[`server.ts`](./server.ts). For each non-rogaining class it:
+The server calls `recomputeAllSplitRanks()` in
+[`server.ts`](./server.ts), which delegates to the shared calculation in
+[`src/utils/splitAnalysis.ts`](./src/utils/splitAnalysis.ts). For each
+non-rogaining class it:
 
 1. Selects competitors whose stored status is `OK` and that have a validation.
 2. Splits those competitors into cohorts by `validation.matchedCourseId`, so
@@ -66,7 +68,7 @@ Special cases in the current implementation:
 |---|---|
 | Start, finish, punches, matched course, cumulative and leg times | Actual SI readout validated into `validation.splits`; the split construction is in [`src/utils/readoutValidation.ts`](./src/utils/readoutValidation.ts). Emergency time offsets and broken controls are applied during validation. |
 | Best leg, leg rank, cumulative rank, ideal time and Bom fields | The server recomputation above, written onto the validation data for each cohort. |
-| Public result projection | The API publishes only derived per-leg and total Bom values, not the private validation object, SI-card identity or punch timestamps. When Firestore snapshots replace API results, [`src/utils/publicResultProjection.ts`](./src/utils/publicResultProjection.ts) carries those Bom values forward only when class, status, timing and split basis still match. |
+| Public result projection | The API publishes derived leg ranks, best-leg times, Bom, ideal time and Bom-free time, not the private validation object, SI-card identity or punch timestamps. The public portal uses the shared Bom calculation when Firestore-only results lack these derived fields. When Firestore snapshots replace API results, [`src/utils/publicResultProjection.ts`](./src/utils/publicResultProjection.ts) carries values forward only when class, status, timing and split basis still match. |
 | Display and Bom sort | [`src/components/SplitsAnalysisTable.tsx`](./src/components/SplitsAnalysisTable.tsx) displays `timeLossSec` per detailed split and `totalTimeLossSec` in the detailed Bom column; [`src/utils/resultSorting.ts`](./src/utils/resultSorting.ts) sorts the Bom mode using `totalTimeLossSec` after its status grouping. `RunnerSplitCardModal` and `ReadoutDashboard` also read the stored validation fields. |
 | Live radio passage | `Competitor.radioSplits`, containing station code, punch time and elapsed `runningTimeSec`. This data is not used by the Bom recomputation. |
 | Derived running status | `effectiveStatus` from [`src/utils/effectiveRunnerStatus.ts`](./src/utils/effectiveRunnerStatus.ts), projected for display and sorting; it does not replace stored `status`. |
@@ -84,7 +86,7 @@ recalculate readouts must continue to use the established recomputation path.
 | Projected radio passage | Compatible if projection is ephemeral and distinct from validated `legSec`, `cumulativeSec`, `timeLossSec`, and `totalTimeLossSec`. A radio punch may replace the displayed/sort projection with its actual passage, but must not be treated as an SI readout. |
 | Automatic `IN_FOREST` | Compatible. [`src/utils/effectiveRunnerStatus.ts`](./src/utils/effectiveRunnerStatus.ts) only derives a view-model status from stored `CHECKED`, schedule, event date and lifecycle; it does not write status. Bom uses stored `OK` entrants, so overdue `CHECKED` entrants do not enter the Bom cohort. |
 | Bom column/sort | Preserve the existing calculation, values, thresholds and tie handling. The result sorter applies the finalized status-group order before a selected Bom sort. Live ranking reset must not change the stored Bom fields or calculation. |
-| Public Bom display | Use the bounded public projection for per-leg and total Bom; do not expose raw SI readout data or restore Bom values across mismatched results. |
+| Public Bom display | Use bounded public projections for per-leg and total Bom, ideal/Bom-free times and split ranks; do not expose raw SI readout data or restore derived values across mismatched results. |
 
 No Bom formula defect was found in the audited code. No Bom algorithm adjustment
 is required by the live-ranking feature. The only required safeguards are to

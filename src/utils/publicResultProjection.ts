@@ -1,10 +1,13 @@
 import type {
+  CompClass,
   Competitor,
   PublicCompetitorResult,
   PublicCourseSplit,
   RadioSplit,
   RunnerStatus,
+  SplitLegResult,
 } from '../types/sportident';
+import { recomputeSplitRanks } from './splitAnalysis';
 
 const RUNNER_STATUSES = new Set<RunnerStatus>([
   'REGISTERED',
@@ -32,6 +35,8 @@ export interface PublicResultDocument extends Record<string, unknown> {
   radioSplits?: RadioSplit[];
   courseSplits?: PublicCourseSplit[];
   totalTimeLossSec?: number | null;
+  idealTimeSec?: number | null;
+  mistakeFreeTimeSec?: number | null;
 }
 
 export function preservePublicCourseSplits(
@@ -74,28 +79,42 @@ export function preservePublicCourseSplits(
           : undefined
         : sameBomBasis && previous.courseSplits
           ? result.courseSplits.map((split) => {
-              if (split.timeLossSec !== undefined) return split;
               const previousSplit = previous.courseSplits?.find(
                 (candidate) =>
                   candidate.order === split.order &&
                   candidate.controlCode === split.controlCode
               );
               if (
-                previousSplit?.timeLossSec === undefined ||
+                !previousSplit ||
                 previousSplit.status !== split.status ||
                 previousSplit.legSec !== split.legSec ||
                 previousSplit.cumulativeSec !== split.cumulativeSec
               ) {
                 return split;
               }
-              return { ...split, timeLossSec: previousSplit.timeLossSec };
+              return preserveMissingSplitAnalysis(split, previousSplit);
             })
           : result.courseSplits;
     const totalTimeLossSec =
       result.totalTimeLossSec === undefined && sameBomBasis
         ? previous.totalTimeLossSec
         : result.totalTimeLossSec;
-    if (courseSplits === undefined && totalTimeLossSec === undefined) return result;
+    const idealTimeSec =
+      result.idealTimeSec === undefined && sameBomBasis
+        ? previous.idealTimeSec
+        : result.idealTimeSec;
+    const mistakeFreeTimeSec =
+      result.mistakeFreeTimeSec === undefined && sameBomBasis
+        ? previous.mistakeFreeTimeSec
+        : result.mistakeFreeTimeSec;
+    if (
+      courseSplits === undefined &&
+      totalTimeLossSec === undefined &&
+      idealTimeSec === undefined &&
+      mistakeFreeTimeSec === undefined
+    ) {
+      return result;
+    }
     return {
       ...result,
       ...(courseSplits !== undefined &&
@@ -106,8 +125,46 @@ export function preservePublicCourseSplits(
       totalTimeLossSec !== undefined
         ? { totalTimeLossSec }
         : {}),
+      ...(result.idealTimeSec === undefined && idealTimeSec !== undefined
+        ? { idealTimeSec }
+        : {}),
+      ...(result.mistakeFreeTimeSec === undefined &&
+      mistakeFreeTimeSec !== undefined
+        ? { mistakeFreeTimeSec }
+        : {}),
     };
   });
+}
+
+function preserveMissingSplitAnalysis(
+  split: PublicCourseSplit,
+  previousSplit: PublicCourseSplit
+): PublicCourseSplit {
+  return {
+    ...split,
+    ...(split.legRank === undefined && previousSplit.legRank !== undefined
+      ? { legRank: previousSplit.legRank }
+      : {}),
+    ...(split.legBehindSec === undefined &&
+    previousSplit.legBehindSec !== undefined
+      ? { legBehindSec: previousSplit.legBehindSec }
+      : {}),
+    ...(split.bestLegSec === undefined && previousSplit.bestLegSec !== undefined
+      ? { bestLegSec: previousSplit.bestLegSec }
+      : {}),
+    ...(split.cumulativeRank === undefined &&
+    previousSplit.cumulativeRank !== undefined
+      ? { cumulativeRank: previousSplit.cumulativeRank }
+      : {}),
+    ...(split.cumulativeBehindSec === undefined &&
+    previousSplit.cumulativeBehindSec !== undefined
+      ? { cumulativeBehindSec: previousSplit.cumulativeBehindSec }
+      : {}),
+    ...(split.timeLossSec === undefined &&
+    previousSplit.timeLossSec !== undefined
+      ? { timeLossSec: previousSplit.timeLossSec }
+      : {}),
+  };
 }
 
 export function projectPublicCourseSplits(value: unknown): PublicCourseSplit[] {
@@ -125,6 +182,13 @@ export function projectPublicCourseSplits(value: unknown): PublicCourseSplit[] {
       split.cumulativeSec === null
         ? null
         : boundedInteger(split.cumulativeSec, 0, 86400, -1);
+    const legRank = projectPublicRank(split.legRank);
+    const legBehindSec = projectPublicTimeLossSec(split.legBehindSec);
+    const bestLegSec = projectPublicTimeLossSec(split.bestLegSec);
+    const cumulativeRank = projectPublicRank(split.cumulativeRank);
+    const cumulativeBehindSec = projectPublicTimeLossSec(
+      split.cumulativeBehindSec
+    );
     const timeLossSec = projectPublicTimeLossSec(split.timeLossSec);
     const status = split.status;
     if (
@@ -142,6 +206,11 @@ export function projectPublicCourseSplits(value: unknown): PublicCourseSplit[] {
       status,
       legSec,
       cumulativeSec,
+      ...(legRank === undefined ? {} : { legRank }),
+      ...(legBehindSec === undefined ? {} : { legBehindSec }),
+      ...(bestLegSec === undefined ? {} : { bestLegSec }),
+      ...(cumulativeRank === undefined ? {} : { cumulativeRank }),
+      ...(cumulativeBehindSec === undefined ? {} : { cumulativeBehindSec }),
       ...(timeLossSec === undefined ? {} : { timeLossSec }),
     }];
   }).slice(0, 129);
@@ -160,12 +229,22 @@ function projectPublicTimeLossSec(value: unknown): number | null | undefined {
   return seconds < 0 ? undefined : seconds;
 }
 
+function projectPublicRank(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const rank = boundedInteger(value, 1, 50000, -1);
+  return rank < 0 ? undefined : rank;
+}
+
 export function createPublicResultDocument(
   competitionId: string,
   competitor: Competitor
 ): PublicResultDocument {
-  const totalTimeLossSec = projectPublicTimeLossSec(
-    competitor.validation?.totalTimeLossSec
+  const validation = competitor.validation;
+  const totalTimeLossSec = projectPublicTimeLossSec(validation?.totalTimeLossSec);
+  const idealTimeSec = projectPublicTimeLossSec(validation?.idealTimeSec);
+  const mistakeFreeTimeSec = projectPublicTimeLossSec(
+    validation?.mistakeFreeTimeSec
   );
   return {
     competitionId,
@@ -180,16 +259,21 @@ export function createPublicResultDocument(
     finishTimeSec: encodeSec(competitor.finishTimeSec),
     runningTimeSec: encodeSec(competitor.runningTimeSec),
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
-    courseSplits: projectPublicCourseSplits(competitor.validation?.splits),
+    courseSplits: projectPublicCourseSplits(validation?.splits),
     ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
+    ...(idealTimeSec === undefined ? {} : { idealTimeSec }),
+    ...(mistakeFreeTimeSec === undefined ? {} : { mistakeFreeTimeSec }),
   };
 }
 
 export function toPublicCompetitorResult(
   competitor: Competitor
 ): PublicCompetitorResult {
-  const totalTimeLossSec = projectPublicTimeLossSec(
-    competitor.validation?.totalTimeLossSec
+  const validation = competitor.validation;
+  const totalTimeLossSec = projectPublicTimeLossSec(validation?.totalTimeLossSec);
+  const idealTimeSec = projectPublicTimeLossSec(validation?.idealTimeSec);
+  const mistakeFreeTimeSec = projectPublicTimeLossSec(
+    validation?.mistakeFreeTimeSec
   );
   return {
     id: competitor.id,
@@ -203,8 +287,10 @@ export function toPublicCompetitorResult(
     finishTimeSec: competitor.finishTimeSec,
     runningTimeSec: competitor.runningTimeSec,
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
-    courseSplits: projectPublicCourseSplits(competitor.validation?.splits),
+    courseSplits: projectPublicCourseSplits(validation?.splits),
     ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
+    ...(idealTimeSec === undefined ? {} : { idealTimeSec }),
+    ...(mistakeFreeTimeSec === undefined ? {} : { mistakeFreeTimeSec }),
   };
 }
 
@@ -219,6 +305,8 @@ export function createPublicResultDocumentFromFirestore(
   const projectedTimeLossSec = projectPublicTimeLossSec(
     totalTimeLossSec === undefined ? data.totalTimeLossSec : totalTimeLossSec
   );
+  const idealTimeSec = projectPublicTimeLossSec(data.idealTimeSec);
+  const mistakeFreeTimeSec = projectPublicTimeLossSec(data.mistakeFreeTimeSec);
   return {
     competitionId,
     competitorId,
@@ -240,6 +328,8 @@ export function createPublicResultDocumentFromFirestore(
     ...(projectedTimeLossSec === undefined
       ? {}
       : { totalTimeLossSec: projectedTimeLossSec }),
+    ...(idealTimeSec === undefined ? {} : { idealTimeSec }),
+    ...(mistakeFreeTimeSec === undefined ? {} : { mistakeFreeTimeSec }),
   };
 }
 
@@ -273,13 +363,28 @@ export function parsePublicResultDocument(
           totalTimeLossSec: projectPublicTimeLossSec(data.totalTimeLossSec) ?? null,
         }
       : {}),
+    ...(Object.prototype.hasOwnProperty.call(data, 'idealTimeSec')
+      ? { idealTimeSec: projectPublicTimeLossSec(data.idealTimeSec) ?? null }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(data, 'mistakeFreeTimeSec')
+      ? {
+          mistakeFreeTimeSec:
+            projectPublicTimeLossSec(data.mistakeFreeTimeSec) ?? null,
+        }
+      : {}),
   };
 }
 
 export function toPublicResultCompetitor(
   result: PublicCompetitorResult
 ): Competitor {
-  const { courseSplits, totalTimeLossSec, ...publicResult } = result;
+  const {
+    courseSplits,
+    totalTimeLossSec,
+    idealTimeSec,
+    mistakeFreeTimeSec,
+    ...publicResult
+  } = result;
   return {
     ...publicResult,
     siNumber: 0,
@@ -298,7 +403,74 @@ export function toPublicResultCompetitor(
     ...(totalTimeLossSec === undefined
       ? {}
       : { publicTotalTimeLossSec: totalTimeLossSec }),
+    ...(idealTimeSec === undefined ? {} : { publicIdealTimeSec: idealTimeSec }),
+    ...(mistakeFreeTimeSec === undefined
+      ? {}
+      : { publicMistakeFreeTimeSec: mistakeFreeTimeSec }),
   };
+}
+
+export function projectPublicResultAnalysis(
+  results: PublicCompetitorResult[],
+  classes: CompClass[]
+): PublicCompetitorResult[] {
+  const analysisCompetitors = results.map((result) => {
+    const competitor = toPublicResultCompetitor(result);
+    const splits: SplitLegResult[] = (competitor.publicCourseSplits ?? []).map(
+      (split) => ({
+        ...split,
+        label: split.controlCode === 999 ? 'Mål' : `(${split.controlCode})`,
+        punchTimeSec: null,
+      })
+    );
+    if (splits.length > 0) {
+      competitor.validation = {
+        ok: competitor.status === 'OK',
+        matchedCourseId: splits
+          .map((split) => `${split.order}:${split.controlCode}`)
+          .join('|'),
+        matchedCourseName: null,
+        missingControls: [],
+        extraControls: [],
+        splits,
+      };
+    }
+    return competitor;
+  });
+  recomputeSplitRanks(analysisCompetitors, classes);
+
+  return results.map((result, index) => {
+    const computed = toPublicCompetitorResult(analysisCompetitors[index]);
+    const computedSplits = computed.courseSplits ?? [];
+    const courseSplits =
+      result.courseSplits === undefined
+        ? computed.courseSplits
+        : result.courseSplits.map((split) => {
+            const computedSplit = computedSplits.find(
+              (candidate) =>
+                candidate.order === split.order &&
+                candidate.controlCode === split.controlCode
+            );
+            return computedSplit
+              ? preserveMissingSplitAnalysis(split, computedSplit)
+              : split;
+          });
+    return {
+      ...result,
+      ...(courseSplits === undefined ? {} : { courseSplits }),
+      ...(result.totalTimeLossSec === undefined &&
+      computed.totalTimeLossSec !== undefined
+        ? { totalTimeLossSec: computed.totalTimeLossSec }
+        : {}),
+      ...(result.idealTimeSec === undefined && computed.idealTimeSec !== undefined
+        ? { idealTimeSec: computed.idealTimeSec }
+        : {}),
+      ...(result.mistakeFreeTimeSec === undefined &&
+      computed.mistakeFreeTimeSec !== undefined
+        ? { mistakeFreeTimeSec: computed.mistakeFreeTimeSec }
+        : {}),
+    };
+  });
 }
 
 export function addPublicRadioSplit(

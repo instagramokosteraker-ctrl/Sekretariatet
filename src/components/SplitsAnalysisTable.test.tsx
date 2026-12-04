@@ -92,6 +92,52 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('Orange 1');
   });
 
+  it('sizes each stacked class table to its own control count', () => {
+    const classes: CompClass[] = [
+      {
+        ...forkedClass,
+        id: 'long',
+        name: 'Long',
+        classFormat: undefined,
+        forkCourseIds: undefined,
+        courseId: 'long-course',
+      },
+      {
+        ...forkedClass,
+        id: 'short',
+        name: 'Short',
+        classFormat: undefined,
+        forkCourseIds: undefined,
+        courseId: 'short-course',
+      },
+    ];
+    const classCourses: Course[] = [
+      { id: 'long-course', name: 'Long', lengthMeters: 5000, climbMeters: 0, controls: [31, 32, 33, 34] },
+      { id: 'short-course', name: 'Short', lengthMeters: 2000, climbMeters: 0, controls: [31] },
+    ];
+    const markup = renderToStaticMarkup(
+      <SplitsAnalysisTable
+        classes={classes}
+        courses={classCourses}
+        competitors={[
+          { ...runner, id: 'long-runner', classId: 'long' },
+          { ...runner, id: 'short-runner', classId: 'short' },
+        ]}
+        selectedClassId="ALL"
+        onSelectClassId={() => {}}
+        detailedView
+      />
+    );
+    const shortHeader = markup.indexOf('>Short</h3>');
+    const shortTableStart = markup.indexOf('<table', shortHeader);
+    const shortTableEnd = markup.indexOf('</table>', shortTableStart);
+    const shortTable = markup.slice(shortTableStart, shortTableEnd);
+
+    expect(shortTable.match(/<col(?:\s|>)/g)).toHaveLength(7);
+    expect(shortTable).toContain('w-max table-fixed');
+    expect(shortTable).not.toContain('min-w-full');
+  });
+
   it('shows projected public course-leg times without a private validation object', () => {
     const standardClass: CompClass = {
       ...forkedClass,

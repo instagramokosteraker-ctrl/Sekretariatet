@@ -172,6 +172,11 @@ export interface PublicCourseSplit {
   status: SplitLegResult['status'];
   legSec: number | null;
   cumulativeSec: number | null;
+  legRank?: number | null;
+  legBehindSec?: number | null;
+  bestLegSec?: number | null;
+  cumulativeRank?: number | null;
+  cumulativeBehindSec?: number | null;
   timeLossSec?: number | null;
 }
 
@@ -231,6 +236,8 @@ export interface Competitor {
   rawReadout?: RawCardReadoutArchive | null;
   validation: ReadoutValidation | null;
   publicTotalTimeLossSec?: number | null;
+  publicIdealTimeSec?: number | null;
+  publicMistakeFreeTimeSec?: number | null;
 }
 
 export interface RentalCardOverviewItem {
@@ -521,6 +528,8 @@ export interface PublicCompetitorResult {
   radioSplits: RadioSplit[];
   courseSplits?: PublicCourseSplit[];
   totalTimeLossSec?: number | null;
+  idealTimeSec?: number | null;
+  mistakeFreeTimeSec?: number | null;
 }
 
 export interface PublicCompetitionMetadata {
