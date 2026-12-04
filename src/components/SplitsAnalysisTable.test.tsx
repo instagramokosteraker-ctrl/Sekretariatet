@@ -139,6 +139,32 @@ describe('SplitsAnalysisTable', () => {
     expect(shortTable).not.toContain('min-w-full');
   });
 
+  it('fills available width in simplified view while keeping time last', () => {
+    const standardClass: CompClass = {
+      ...forkedClass,
+      classFormat: undefined,
+      forkCourseIds: undefined,
+      courseId: 'orange-1',
+    };
+    const markup = renderToStaticMarkup(
+      <SplitsAnalysisTable
+        classes={[standardClass]}
+        courses={courses}
+        competitors={[runner]}
+        selectedClassId="ALL"
+        onSelectClassId={() => {}}
+      />
+    );
+    const tableStart = markup.indexOf('<table');
+    const tableEnd = markup.indexOf('</table>', tableStart);
+    const table = markup.slice(tableStart, tableEnd);
+    const header = table.slice(table.indexOf('<thead>'), table.indexOf('</thead>'));
+
+    expect(table).toContain('min-w-full');
+    expect(header.indexOf('>Tid<')).toBeGreaterThan(header.indexOf('>Start</th>'));
+    expect(header.indexOf('>Tid<')).toBe(header.lastIndexOf('>Tid<'));
+  });
+
   it('shows projected public course-leg times without a private validation object', () => {
     const standardClass: CompClass = {
       ...forkedClass,

@@ -614,7 +614,9 @@ export function SplitsAnalysisTable({
               ) : (
                 <div className="overflow-x-auto">
                   <table
-                    className="w-max table-fixed text-left border-collapse text-xs"
+                    className={`w-max table-fixed text-left border-collapse text-xs ${
+                      detailedView ? '' : 'min-w-full'
+                    }`}
                   >
                     <colgroup>
                       <col
