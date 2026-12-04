@@ -23,14 +23,21 @@ import { RunnerStatusIndicator } from './StatusLabels';
 import { RunnerSplitCardModal } from './RunnerSplitCardModal';
 
 function getPlacementClass(rank: number | null | undefined): string {
-  if (rank === 1) return 'text-red-600 dark:text-red-400 font-semibold';
-  if (rank === 2) return 'text-blue-600 dark:text-blue-400 font-semibold';
-  if (rank === 3) return 'text-green-600 dark:text-green-400 font-semibold';
+  if (rank === 1) return 'text-red-600 dark:text-red-400';
+  if (rank === 2) return 'text-blue-600 dark:text-blue-400';
+  if (rank === 3) return 'text-green-600 dark:text-green-400';
   return 'text-slate-500 dark:text-slate-400';
 }
 
+function getPlacementColorClass(rank: number | null | undefined): string {
+  if (rank === 1) return 'text-red-600 dark:text-red-400';
+  if (rank === 2) return 'text-blue-600 dark:text-blue-400';
+  if (rank === 3) return 'text-green-600 dark:text-green-400';
+  return '';
+}
+
 function getPlacementTimeClass(rank: number | null | undefined): string {
-  return rank === 1 || rank === 2 || rank === 3 ? getPlacementClass(rank) : '';
+  return getPlacementColorClass(rank);
 }
 
 function formatSignedDuration(sec: number | null | undefined): string {
@@ -851,7 +858,7 @@ export function SplitsAnalysisTable({
                                 : 'odd:bg-white even:bg-slate-100 hover:bg-slate-200/80 dark:odd:bg-slate-900 dark:even:bg-slate-800 dark:hover:bg-slate-700/70'
                             }`}
                           >
-                            <td className="py-1.5 px-1 w-8 text-center font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                            <td className="py-1.5 px-1 w-8 text-center font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
                               {getResultListPlacementLabel(
                                 r.effectiveStatus,
                                 r.effectiveStatus === 'OK' && timedIdx !== -1
@@ -1014,8 +1021,6 @@ export function SplitsAnalysisTable({
                                   className={`py-1.5 px-2 text-right font-mono tabular-nums leading-4 whitespace-nowrap align-top ${
                                     hasBom
                                       ? 'bg-amber-50/70 dark:bg-amber-950/25'
-                                      : isWin
-                                      ? 'bg-emerald-50/50 dark:bg-emerald-950/20'
                                       : ''
                                   }`}
                                 >
@@ -1023,7 +1028,7 @@ export function SplitsAnalysisTable({
                                     className={
                                       `leading-4 ${
                                         isWin && !controlResult
-                                          ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                          ? 'text-emerald-700 dark:text-emerald-400'
                                           : 'text-slate-800 dark:text-slate-200'
                                       }`
                                     }
@@ -1046,6 +1051,11 @@ export function SplitsAnalysisTable({
                                         ({controlResult?.legRank ?? sp.legRank})
                                       </span>
                                     )}
+                                    {hasBom && (
+                                      <span className="ml-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                                        +{formatDurationMmSs(sp.timeLossSec ?? 0)} bom
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[10px] text-slate-500 dark:text-slate-400">
                                     <span
@@ -1065,11 +1075,6 @@ export function SplitsAnalysisTable({
                                         )}
                                       >
                                         ({controlResult?.cumulativeRank ?? sp.cumulativeRank})
-                                      </span>
-                                    )}
-                                    {hasBom && (
-                                      <span className="ml-1 font-semibold text-amber-700 dark:text-amber-400">
-                                        +{formatDurationMmSs(sp.timeLossSec ?? 0)} bom
                                       </span>
                                     )}
                                   </div>

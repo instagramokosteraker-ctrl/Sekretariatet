@@ -178,6 +178,76 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('12:00');
     expect(markup).toContain('+00:43');
     expect(markup).toContain('+00:18 bom');
+    expect(markup.replace(/<[^>]*>/g, '')).toContain(
+      '05:00 (1)+00:18 bom05:00 (1)'
+    );
+    expect(markup).not.toContain('bg-emerald-50/50');
+  });
+
+  it('keeps the top three leg-time colors without bolding the times', () => {
+    const rankedRunners: CompetitorWithEffectiveStatus[] = [300, 330, 360].map(
+      (legSec, index) => ({
+        ...runner,
+        id: `ranked-runner-${index + 1}`,
+        fullName: `Ranked Runner ${index + 1}`,
+        validation: null,
+        publicCourseSplits: [
+          {
+            order: 1,
+            controlCode: 31,
+            status: 'OK',
+            legSec,
+            cumulativeSec: legSec,
+          },
+          {
+            order: 2,
+            controlCode: 35,
+            status: 'OK',
+            legSec: 300,
+            cumulativeSec: legSec + 300,
+          },
+        ],
+      })
+    );
+    const markup = renderToStaticMarkup(
+      <SplitsAnalysisTable
+        classes={[
+          {
+            ...forkedClass,
+            classFormat: undefined,
+            forkCourseIds: undefined,
+            courseId: 'orange-1',
+          },
+        ]}
+        courses={courses}
+        competitors={rankedRunners}
+        selectedClassId="ALL"
+        onSelectClassId={() => {}}
+        detailedView
+      />
+    );
+
+    expect(markup).toContain(
+      '<span class="text-red-600 dark:text-red-400">05:00</span>'
+    );
+    expect(markup).toContain(
+      '<span class="text-blue-600 dark:text-blue-400">05:30</span>'
+    );
+    expect(markup).toContain(
+      '<span class="text-green-600 dark:text-green-400">06:00</span>'
+    );
+    expect(markup).toContain(
+      '<span class="text-red-600 dark:text-red-400">(1)</span>'
+    );
+    expect(markup).toContain(
+      '<span class="text-blue-600 dark:text-blue-400">(2)</span>'
+    );
+    expect(markup).toContain(
+      '<span class="text-green-600 dark:text-green-400">(3)</span>'
+    );
+    expect(markup).toContain(
+      'w-8 text-center font-mono tabular-nums text-slate-800 dark:text-slate-200'
+    );
   });
 
   it('leaves controls from other variants blank instead of marking them missing', () => {
