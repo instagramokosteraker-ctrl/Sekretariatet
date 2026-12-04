@@ -478,9 +478,7 @@ export function SplitsAnalysisTable({
               : [];
           const visibleLegColumns = detailedView
             ? legColumns
-            : legColumns.filter(
-                (col) => col.code === 999 || radioControlCodes.has(col.code)
-              );
+            : legColumns.filter((col) => radioControlCodes.has(col.code));
 
           let displayRows = sortCompetitorsByResult(
             inClass,
@@ -953,11 +951,25 @@ export function SplitsAnalysisTable({
                                 : undefined;
                               if (isForked) {
                                 const split = getCourseSplit(r, col.code, col.order);
-                                const passageTime = isFinish
-                                  ? split?.legSec ?? null
-                                  : radioSplit?.runningTimeSec ??
-                                    split?.cumulativeSec ??
-                                    null;
+                                if (isFinish) {
+                                  return (
+                                    <td
+                                      key={col.order}
+                                      className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 whitespace-nowrap align-top"
+                                    >
+                                      <div>
+                                        {formatDurationMmSs(split?.legSec)}
+                                      </div>
+                                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                        {formatDurationMmSs(split?.cumulativeSec)}
+                                      </div>
+                                    </td>
+                                  );
+                                }
+                                const passageTime =
+                                  radioSplit?.runningTimeSec ??
+                                  split?.cumulativeSec ??
+                                  null;
                                 return (
                                   <td
                                     key={col.order}
@@ -1039,36 +1051,6 @@ export function SplitsAnalysisTable({
                                     className="py-2.5 px-2 text-right text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
                                   >
                                     Ur funk.
-                                  </td>
-                                );
-                              }
-
-                              if (isFinish) {
-                                const sprintSec =
-                                  controlResult?.legSec ?? sp.legSec;
-                                const sprintRank =
-                                  controlResult?.legRank ?? sp.legRank;
-                                return (
-                                  <td
-                                    key={col.order}
-                                    className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 text-slate-800 dark:text-slate-200 whitespace-nowrap align-top"
-                                  >
-                                    {sprintSec !== null && sprintSec !== undefined ? (
-                                      <>
-                                        <span className={getPlacementTimeClass(sprintRank)}>
-                                          {formatDurationMmSs(sprintSec)}
-                                        </span>
-                                        {sprintRank && (
-                                          <span className={getPlacementClass(sprintRank)}>
-                                            {' '}({sprintRank})
-                                          </span>
-                                        )}
-                                      </>
-                                    ) : (
-                                      <span className="text-slate-300 dark:text-slate-700">
-                                        —
-                                      </span>
-                                    )}
                                   </td>
                                 );
                               }

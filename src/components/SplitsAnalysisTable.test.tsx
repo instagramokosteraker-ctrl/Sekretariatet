@@ -165,7 +165,7 @@ describe('SplitsAnalysisTable', () => {
     const header = table.slice(table.indexOf('<thead>'), table.indexOf('</thead>'));
 
     expect(table).toContain('min-w-full');
-    expect(header).toContain('Spurt');
+    expect(header).not.toContain('Spurt');
     expect(header.indexOf('>Tid<')).toBeGreaterThan(header.indexOf('>Start</th>'));
     expect(header.indexOf('>Tid<')).toBe(header.lastIndexOf('>Tid<'));
   });
@@ -210,6 +210,9 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('12:00');
     expect(markup).toContain('Spurt');
     expect(markup).toContain('48:00');
+    expect(markup.replace(/<[^>]*>/g, '')).toContain(
+      '48:00 (1)1:00:00 (1)'
+    );
     expect(markup).toContain('+00:43');
     expect(markup).toContain('+00:18 bom');
     expect(markup.replace(/<[^>]*>/g, '')).toContain(
