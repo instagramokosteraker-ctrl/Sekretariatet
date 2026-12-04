@@ -440,7 +440,8 @@ export function SplitsAnalysisTable({
 
           const legColumns: { order: number; code: number; label: string; bestLegSec: number | null }[] =
             !isRogaining && (course || isForked)
-              ? classControlCodes.map((ctrl, idx) => {
+              ? [
+                  ...classControlCodes.map((ctrl, idx) => {
                     const order = idx + 1;
                     const best =
                       !isForked
@@ -456,11 +457,30 @@ export function SplitsAnalysisTable({
                       label: `(${ctrl})`,
                       bestLegSec: best,
                     };
-                  })
+                  }),
+                  {
+                    order: classControlCodes.length + 1,
+                    code: 999,
+                    label: 'Spurt',
+                    bestLegSec:
+                      officialTimed
+                        .map((r) =>
+                          getCourseSplit(
+                            r,
+                            999,
+                            classControlCodes.length + 1
+                          )?.bestLegSec
+                        )
+                        .find((value) => value !== null && value !== undefined) ??
+                      null,
+                  },
+                ]
               : [];
           const visibleLegColumns = detailedView
             ? legColumns
-            : legColumns.filter((col) => radioControlCodes.has(col.code));
+            : legColumns.filter(
+                (col) => col.code === 999 || radioControlCodes.has(col.code)
+              );
 
           let displayRows = sortCompetitorsByResult(
             inClass,
@@ -634,8 +654,11 @@ export function SplitsAnalysisTable({
                             : 'w-[5.25rem] sm:w-[6.5rem]'
                         }
                       />
-                      {Array.from({ length: visibleLegColumns.length }, (_, index) => (
-                        <col key={`leg-${index}`} className="w-20 sm:w-24" />
+                      {visibleLegColumns.map((col) => (
+                        <col
+                          key={`leg-${col.order}`}
+                          className={col.code === 999 ? 'w-16 sm:w-20' : 'w-20 sm:w-24'}
+                        />
                       ))}
                       <col
                         className={
@@ -669,7 +692,7 @@ export function SplitsAnalysisTable({
                         {visibleLegColumns.map((col) => {
                           const isRadioControl = radioControlCodes.has(col.code);
                           const isFinish = col.code === 999;
-                          if (isForked) {
+                          if (isForked && !isFinish) {
                             return (
                               <th
                                 key={col.order}
@@ -698,11 +721,11 @@ export function SplitsAnalysisTable({
                               !isFinish &&
                               sortMode.kind === 'ordinary' &&
                               sortMode.order === col.order) ||
-                            (isFinish && sortMode.kind === 'finish');
+                            (isFinish && sortMode.kind === 'sprint');
                           const columnSortMode: ResultSortMode = isRadioControl
                             ? { kind: 'radio', controlCode: col.code }
                             : isFinish
-                              ? { kind: 'finish' }
+                              ? { kind: 'sprint' }
                               : { kind: 'ordinary', order: col.order };
                           return (
                             <th
@@ -724,6 +747,8 @@ export function SplitsAnalysisTable({
                                 title={
                                   isRadioControl
                                     ? `Radiokontroll ${col.label} · sortera ${cls.name} efter sträcktid`
+                                    : isFinish
+                                      ? `Sortera ${cls.name} efter spurt från sista kontrollen till mål`
                                     : `Sortera ${cls.name} efter sträcktid till ${col.label}`
                                 }
                               >
@@ -920,6 +945,7 @@ export function SplitsAnalysisTable({
 
                             {visibleLegColumns.map((col) => {
                               const isRadioControl = radioControlCodes.has(col.code);
+                              const isFinish = col.code === 999;
                               const radioSplit = isRadioControl
                                 ? passedRadioSplits.find(
                                     (split) => split.controlCode === col.code
@@ -927,8 +953,11 @@ export function SplitsAnalysisTable({
                                 : undefined;
                               if (isForked) {
                                 const split = getCourseSplit(r, col.code, col.order);
-                                const passageTime =
-                                  radioSplit?.runningTimeSec ?? split?.cumulativeSec ?? null;
+                                const passageTime = isFinish
+                                  ? split?.legSec ?? null
+                                  : radioSplit?.runningTimeSec ??
+                                    split?.cumulativeSec ??
+                                    null;
                                 return (
                                   <td
                                     key={col.order}
@@ -1010,6 +1039,36 @@ export function SplitsAnalysisTable({
                                     className="py-2.5 px-2 text-right text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
                                   >
                                     Ur funk.
+                                  </td>
+                                );
+                              }
+
+                              if (isFinish) {
+                                const sprintSec =
+                                  controlResult?.legSec ?? sp.legSec;
+                                const sprintRank =
+                                  controlResult?.legRank ?? sp.legRank;
+                                return (
+                                  <td
+                                    key={col.order}
+                                    className="py-1.5 px-2 text-right font-mono tabular-nums leading-4 text-slate-800 dark:text-slate-200 whitespace-nowrap align-top"
+                                  >
+                                    {sprintSec !== null && sprintSec !== undefined ? (
+                                      <>
+                                        <span className={getPlacementTimeClass(sprintRank)}>
+                                          {formatDurationMmSs(sprintSec)}
+                                        </span>
+                                        {sprintRank && (
+                                          <span className={getPlacementClass(sprintRank)}>
+                                            {' '}({sprintRank})
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span className="text-slate-300 dark:text-slate-700">
+                                        —
+                                      </span>
+                                    )}
                                   </td>
                                 );
                               }

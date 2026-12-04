@@ -87,6 +87,10 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('(31)');
     expect(markup).toContain('(35)');
     expect(markup).toContain('(36)');
+    expect(markup).toContain('Spurt');
+    expect(markup).toContain(
+      'Sortera Orange efter spurt från sista kontrollen till mål'
+    );
     expect(markup).toContain('5:00');
     expect(markup).toContain('10:00');
     expect(markup).toContain('Orange 1');
@@ -133,7 +137,7 @@ describe('SplitsAnalysisTable', () => {
     const shortTableEnd = markup.indexOf('</table>', shortTableStart);
     const shortTable = markup.slice(shortTableStart, shortTableEnd);
 
-    expect(shortTable.match(/<col(?:\s|>)/g)).toHaveLength(7);
+    expect(shortTable.match(/<col(?:\s|>)/g)).toHaveLength(8);
     expect(shortTable).toContain('w-max table-fixed');
     expect(shortTable).toContain('w-20 sm:w-24');
     expect(shortTable).not.toContain('min-w-full');
@@ -161,6 +165,7 @@ describe('SplitsAnalysisTable', () => {
     const header = table.slice(table.indexOf('<thead>'), table.indexOf('</thead>'));
 
     expect(table).toContain('min-w-full');
+    expect(header).toContain('Spurt');
     expect(header.indexOf('>Tid<')).toBeGreaterThan(header.indexOf('>Start</th>'));
     expect(header.indexOf('>Tid<')).toBe(header.lastIndexOf('>Tid<'));
   });
@@ -186,6 +191,7 @@ describe('SplitsAnalysisTable', () => {
           timeLossSec: 18,
         },
         { order: 2, controlCode: 35, status: 'OK', legSec: 420, cumulativeSec: 720 },
+        { order: 3, controlCode: 999, status: 'OK', legSec: 2880, cumulativeSec: 3600 },
       ],
     };
     const markup = renderToStaticMarkup(
@@ -202,6 +208,8 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('05:00');
     expect(markup).toContain('07:00');
     expect(markup).toContain('12:00');
+    expect(markup).toContain('Spurt');
+    expect(markup).toContain('48:00');
     expect(markup).toContain('+00:43');
     expect(markup).toContain('+00:18 bom');
     expect(markup.replace(/<[^>]*>/g, '')).toContain(

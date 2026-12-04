@@ -10,6 +10,7 @@ export type ResultSortMode =
   | { kind: 'bom' }
   | { kind: 'radio'; controlCode: number }
   | { kind: 'ordinary'; order: number }
+  | { kind: 'sprint' }
   | { kind: 'finish' };
 
 export interface ResultSortOptions {
@@ -161,6 +162,19 @@ function getSelectedTime(
         (candidate) => candidate.order === sortMode.order
       );
     const time = split?.cumulativeSec;
+    return time !== null && time !== undefined && Number.isFinite(time)
+      ? time
+      : null;
+  }
+  if (sortMode.kind === 'sprint') {
+    const split =
+      competitor.publicCourseSplits?.find(
+        (candidate) => candidate.controlCode === 999
+      ) ??
+      competitor.validation?.splits.find(
+        (candidate) => candidate.controlCode === 999
+      );
+    const time = split?.legSec;
     return time !== null && time !== undefined && Number.isFinite(time)
       ? time
       : null;

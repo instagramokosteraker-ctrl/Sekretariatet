@@ -293,6 +293,39 @@ describe('sortCompetitorsByResult', () => {
     ]);
   });
 
+  it('sorts the Spurt by final-leg time for public and validated results', () => {
+    const validatedRunner = makeCompetitor('slow-sprint', 'OK', {
+      runningTimeSec: 300,
+      finishTimeSec: START + 300,
+      splits: [{ ...split(3, 999, 300), legSec: 70 }],
+    });
+    const publicRunner: CompetitorWithOptionalEffectiveStatus = {
+      ...makeCompetitor('fast-sprint', 'OK', {
+        runningTimeSec: 400,
+        finishTimeSec: START + 400,
+      }),
+      validation: null,
+      publicCourseSplits: [
+        {
+          order: 3,
+          controlCode: 999,
+          status: 'OK',
+          legSec: 50,
+          cumulativeSec: 400,
+        },
+      ],
+    };
+
+    expect(
+      sortCompetitorsByResult(
+        [validatedRunner, publicRunner],
+        ['slow-sprint', 'fast-sprint'],
+        { kind: 'sprint' },
+        sortOptions
+      ).map((row) => row.id)
+    ).toEqual(['fast-sprint', 'slow-sprint']);
+  });
+
   it('keeps checked runners with computed IN_FOREST status in the active group', () => {
     const overdueChecked = makeCompetitor('overdue-checked', 'CHECKED', {
       effectiveStatus: 'IN_FOREST',
