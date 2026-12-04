@@ -2401,6 +2401,46 @@ export default function App() {
     );
   };
 
+  const updateActiveCompetitor = async (
+    competitorId: string,
+    patch: Partial<Competitor>
+  ) => {
+    const patchFields = Object.keys(patch);
+    if (
+      patchFields.length > 0 &&
+      patchFields.every((field) => field === 'rentalReturned')
+    ) {
+      await updateActiveCompetitorRentalFields(competitorId, {
+        rentalReturned: Boolean(patch.rentalReturned),
+      });
+      return;
+    }
+
+    const classChangeNeedsRecalculation =
+      typeof patch.classId === 'string' &&
+      competitors.some(
+        (competitor) =>
+          competitor.id === competitorId &&
+          competitor.classId !== patch.classId &&
+          Boolean(
+            competitor.rawReadout ||
+              competitor.readoutAt ||
+              competitor.cardPunches.length > 0
+          )
+      );
+    await updateCompetitorInFirestore(activeEventId, competitorId, patch);
+    if (classChangeNeedsRecalculation) {
+      const result = await recalculateCompetitionFromFirestore(activeEventId);
+      setCompetitors(result.competitors);
+      return;
+    }
+    setCompetitors((current) =>
+      current.map((competitor) =>
+        competitor.id === competitorId ? { ...competitor, ...patch } : competitor
+      )
+    );
+  };
+
   const updateRentalReturnedFromOverview = async (
     eventId: string,
     competitorId: string,
@@ -4496,6 +4536,7 @@ export default function App() {
                   readoutHistoryError={readoutHistoryError}
                   onCreateMpReviewIssue={createMpReviewIssue}
                   onApplyResultReassignment={applyReadoutResultReassignment}
+                  onUpdateCompetitor={updateActiveCompetitor}
                   onLoadResultReassignmentAudits={loadResultReassignmentAudits}
                   onApproveManualResult={async (competitorId, reason) => {
                     try {
@@ -4692,24 +4733,7 @@ export default function App() {
                       return error instanceof Error ? error.message : 'Kunde inte spara deltagare.';
                     }
                   }}
-                  onUpdateCompetitor={async (id, patch) => {
-                    const patchFields = Object.keys(patch);
-                    if (
-                      patchFields.length > 0 &&
-                      patchFields.every((field) => field === 'rentalReturned')
-                    ) {
-                      await updateActiveCompetitorRentalFields(id, {
-                        rentalReturned: Boolean(patch.rentalReturned),
-                      });
-                      return;
-                    }
-                    await updateCompetitorInFirestore(activeEventId, id, patch);
-                    setCompetitors((current) =>
-                      current.map((competitor) =>
-                        competitor.id === id ? { ...competitor, ...patch } : competitor
-                      )
-                    );
-                  }}
+                  onUpdateCompetitor={updateActiveCompetitor}
                 />
               )}
 
@@ -4796,24 +4820,7 @@ export default function App() {
                     if (soundEnabledRef.current) playMeosFeedbackTone('registration');
                   }}
                   onCreateCompetitor={handleCreateDirectEntry}
-                  onUpdateCompetitor={async (id, patch) => {
-                    const patchFields = Object.keys(patch);
-                    if (
-                      patchFields.length > 0 &&
-                      patchFields.every((field) => field === 'rentalReturned')
-                    ) {
-                      await updateActiveCompetitorRentalFields(id, {
-                        rentalReturned: Boolean(patch.rentalReturned),
-                      });
-                      return;
-                    }
-                    await updateCompetitorInFirestore(activeEventId, id, patch);
-                    setCompetitors((current) =>
-                      current.map((competitor) =>
-                        competitor.id === id ? { ...competitor, ...patch } : competitor
-                      )
-                    );
-                  }}
+                  onUpdateCompetitor={updateActiveCompetitor}
                   onPrepareDeleteCompetitor={async (id) => {
                     const competitor = competitors.find((candidate) => candidate.id === id);
                     if (!competitor) throw new Error('Deltagaren hittades inte.');

@@ -4,6 +4,7 @@ import {
   Check,
   CloudOff,
   Compass,
+  Pencil,
   Radio,
   RefreshCw,
   Send,
@@ -73,6 +74,7 @@ interface ReadoutDashboardProps {
     targetCompetitorId: string,
     reason: string
   ) => Promise<ReadoutReassignmentAuditEntry>;
+  onUpdateCompetitor: (id: string, patch: Partial<Competitor>) => Promise<void>;
   onLoadResultReassignmentAudits: (
     readoutId: string
   ) => Promise<ReadoutReassignmentAuditEntry[]>;
@@ -135,6 +137,7 @@ export function ReadoutDashboard({
   readoutHistoryError,
   onCreateMpReviewIssue,
   onApplyResultReassignment,
+  onUpdateCompetitor,
   onLoadResultReassignmentAudits,
   onApproveManualResult,
   onDeleteProcessedMpReadout,
@@ -170,6 +173,12 @@ export function ReadoutDashboard({
   const [wrongCompetitorReason, setWrongCompetitorReason] = useState('');
   const [wrongCompetitorBusy, setWrongCompetitorBusy] = useState(false);
   const [wrongCompetitorError, setWrongCompetitorError] = useState<string | null>(null);
+  const [runnerDetailsOpen, setRunnerDetailsOpen] = useState(false);
+  const [runnerDetailsName, setRunnerDetailsName] = useState('');
+  const [runnerDetailsClub, setRunnerDetailsClub] = useState('');
+  const [runnerDetailsClassId, setRunnerDetailsClassId] = useState('');
+  const [runnerDetailsBusy, setRunnerDetailsBusy] = useState(false);
+  const [runnerDetailsError, setRunnerDetailsError] = useState<string | null>(null);
   const [correctionAudits, setCorrectionAudits] = useState<
     ReadoutReassignmentAuditEntry[]
   >([]);
@@ -250,10 +259,10 @@ export function ReadoutDashboard({
   );
   const selectedReadoutCompetitor = useMemo(
     () =>
-      selectedReadout?.competitorSnapshot ??
       competitors.find(
         (candidate) => candidate.id === selectedReadout?.competitorId
       ) ??
+      selectedReadout?.competitorSnapshot ??
       null,
     [competitors, selectedReadout]
   );
@@ -285,6 +294,13 @@ export function ReadoutDashboard({
       (selectedReadout.resultStatus === 'OK' ||
         selectedReadout.resultStatus === 'MP' ||
         isLinkedUnknownCard)
+  );
+  const hasEditableReadoutCompetitor = Boolean(
+    selectedReadout?.readoutState === 'PROCESSED' &&
+      selectedReadout.competitorId &&
+      competitors.some(
+        (competitor) => competitor.id === selectedReadout.competitorId
+      )
   );
   const nonCourseControlCodes = useMemo(
     () =>
@@ -554,6 +570,8 @@ export function ReadoutDashboard({
     setWrongCompetitorTargetId('');
     setWrongCompetitorReason('');
     setWrongCompetitorError(null);
+    setRunnerDetailsOpen(false);
+    setRunnerDetailsError(null);
     setUnknownCardError(null);
     setUnknownCardSuccess(null);
     setReadoutDeleteError(null);
@@ -636,10 +654,54 @@ export function ReadoutDashboard({
   };
 
   const handleOpenWrongCompetitorDraft = () => {
+    setRunnerDetailsOpen(false);
     setWrongCompetitorTargetId('');
     setWrongCompetitorReason('');
     setWrongCompetitorError(null);
     setWrongCompetitorOpen(true);
+  };
+
+  const handleOpenRunnerDetails = () => {
+    if (!hasEditableReadoutCompetitor || !selectedReadoutCompetitor) return;
+    setRunnerDetailsName(selectedReadoutCompetitor.fullName);
+    setRunnerDetailsClub(selectedReadoutCompetitor.club);
+    setRunnerDetailsClassId(selectedReadoutCompetitor.classId);
+    setRunnerDetailsError(null);
+    setWrongCompetitorOpen(false);
+    setRunnerDetailsOpen(true);
+  };
+
+  const handleSaveRunnerDetails = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+    const competitor = selectedReadoutCompetitor;
+    if (!competitor) return;
+    if (!runnerDetailsName.trim()) {
+      setRunnerDetailsError('Ange löparens namn.');
+      return;
+    }
+    if (classes.length > 0 && !runnerDetailsClassId) {
+      setRunnerDetailsError('Välj en klass.');
+      return;
+    }
+
+    setRunnerDetailsBusy(true);
+    setRunnerDetailsError(null);
+    try {
+      await onUpdateCompetitor(competitor.id, {
+        fullName: runnerDetailsName.trim(),
+        club: runnerDetailsClub.trim() || defaultClubName || 'Klubblös',
+        classId: runnerDetailsClassId || competitor.classId,
+      });
+      setRunnerDetailsOpen(false);
+    } catch (error) {
+      setRunnerDetailsError(
+        error instanceof Error ? error.message : 'Löparuppgifterna kunde inte sparas.'
+      );
+    } finally {
+      setRunnerDetailsBusy(false);
+    }
   };
 
   const handleApplyResultReassignment = async () => {
@@ -1151,18 +1213,36 @@ export function ReadoutDashboard({
               )}
           </div>
           )}
-          {isEligibleWrongCompetitorReadout(selectedReadout) && (
+          {(isEligibleWrongCompetitorReadout(selectedReadout) ||
+            hasEditableReadoutCompetitor) && (
               <div className="border-t border-slate-200 px-4 py-3 dark:border-slate-800">
-                {!wrongCompetitorOpen ? (
-                  <button
-                    type="button"
-                    disabled={wrongCompetitorBusy}
-                    onClick={handleOpenWrongCompetitorDraft}
-                    className="rounded-md border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100 dark:hover:bg-amber-950/50"
-                  >
-                    Fel löpare
-                  </button>
-                ) : (
+                <div className="flex flex-wrap gap-2">
+                  {isEligibleWrongCompetitorReadout(selectedReadout) &&
+                    !wrongCompetitorOpen && (
+                      <button
+                        type="button"
+                        disabled={wrongCompetitorBusy || runnerDetailsBusy}
+                        onClick={handleOpenWrongCompetitorDraft}
+                        className="rounded-md border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100 dark:hover:bg-amber-950/50"
+                      >
+                        Fel löpare
+                      </button>
+                    )}
+                  {hasEditableReadoutCompetitor &&
+                    selectedReadoutCompetitor &&
+                    !runnerDetailsOpen && (
+                      <button
+                        type="button"
+                        disabled={runnerDetailsBusy || wrongCompetitorBusy}
+                        onClick={handleOpenRunnerDetails}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Ändra löparuppgifter
+                      </button>
+                    )}
+                </div>
+                {wrongCompetitorOpen && (
                   <div className="space-y-3 rounded-md border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-800 dark:bg-amber-950/20">
                     <div>
                       <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -1286,6 +1366,80 @@ export function ReadoutDashboard({
                     </div>
                   </div>
                 )}
+                {runnerDetailsOpen &&
+                  hasEditableReadoutCompetitor &&
+                  selectedReadoutCompetitor && (
+                    <form
+                      onSubmit={(event) => void handleSaveRunnerDetails(event)}
+                      className="mt-3 space-y-3 rounded-md border border-slate-300 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/70"
+                    >
+                      <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Ändra löparuppgifter
+                      </h3>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        Resultatstatus räknas om automatiskt när klass ändras.
+                      </p>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                        Namn
+                        <input
+                          autoFocus
+                          required
+                          value={runnerDetailsName}
+                          onChange={(event) => setRunnerDetailsName(event.target.value)}
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </label>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                        Klubb
+                        <input
+                          value={runnerDetailsClub}
+                          onChange={(event) => setRunnerDetailsClub(event.target.value)}
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </label>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                        Klass
+                        <select
+                          required={classes.length > 0}
+                          value={runnerDetailsClassId}
+                          onChange={(event) => setRunnerDetailsClassId(event.target.value)}
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <option value="">Välj klass</option>
+                          {classes.map((compClass) => (
+                            <option key={compClass.id} value={compClass.id}>
+                              {compClass.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {runnerDetailsError && (
+                        <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+                          {runnerDetailsError}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          disabled={runnerDetailsBusy}
+                          className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-200 dark:text-slate-900 dark:hover:bg-white"
+                        >
+                          {runnerDetailsBusy ? 'Sparar…' : 'Spara uppgifter'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={runnerDetailsBusy}
+                          onClick={() => {
+                            setRunnerDetailsOpen(false);
+                            setRunnerDetailsError(null);
+                          }}
+                          className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-900"
+                        >
+                          Avbryt
+                        </button>
+                      </div>
+                    </form>
+                  )}
               </div>
             )}
           {correctionAudits.length > 0 && (
