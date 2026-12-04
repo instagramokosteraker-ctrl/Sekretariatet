@@ -86,6 +86,7 @@ describe('RunnerSplitCardModal', () => {
       />
     );
 
+    expect(markup).toContain('max-w-[calc(100vw_-_3.25rem)]');
     expect(markup).toContain('+00:20');
     expect(markup).toContain('03:40');
     expect(markup).toContain('Idealtid 03:20');

@@ -152,7 +152,7 @@ export function RunnerSplitCardModal({
 
   return (
     <div
-      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+      className="w-full max-w-[calc(100vw_-_3.25rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
       aria-labelledby="runner-card-title"
     >
       {/* Compact Header */}
