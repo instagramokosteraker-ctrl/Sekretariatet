@@ -172,6 +172,7 @@ export interface PublicCourseSplit {
   status: SplitLegResult['status'];
   legSec: number | null;
   cumulativeSec: number | null;
+  timeLossSec?: number | null;
 }
 
 export interface ReadoutValidation {
@@ -229,6 +230,7 @@ export interface Competitor {
   cardPunches: CardPunch[];
   rawReadout?: RawCardReadoutArchive | null;
   validation: ReadoutValidation | null;
+  publicTotalTimeLossSec?: number | null;
 }
 
 export interface RentalCardOverviewItem {
@@ -518,6 +520,7 @@ export interface PublicCompetitorResult {
   runningTimeSec: number | null;
   radioSplits: RadioSplit[];
   courseSplits?: PublicCourseSplit[];
+  totalTimeLossSec?: number | null;
 }
 
 export interface PublicCompetitionMetadata {

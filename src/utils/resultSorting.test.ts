@@ -28,6 +28,7 @@ function makeCompetitor(
     splits?: SplitLegResult[];
     radioSplits?: RadioSplit[];
     totalTimeLossSec?: number | null;
+    publicTotalTimeLossSec?: number | null;
   } = {}
 ): CompetitorWithOptionalEffectiveStatus {
   const competitor: Competitor = {
@@ -60,6 +61,9 @@ function makeCompetitor(
       splits: options.splits ?? [],
       totalTimeLossSec: options.totalTimeLossSec,
     },
+    ...(options.publicTotalTimeLossSec === undefined
+      ? {}
+      : { publicTotalTimeLossSec: options.publicTotalTimeLossSec }),
   };
   return options.effectiveStatus
     ? { ...competitor, effectiveStatus: options.effectiveStatus }
@@ -286,12 +290,12 @@ describe('sortCompetitorsByResult', () => {
     ).toEqual(['more-punches', 'fewer-controls']);
   });
 
-  it('keeps Bom sorting on validated total time-loss data', () => {
+  it('sorts Bom using validated or public total time-loss data', () => {
     const moreBom = makeCompetitor('more-bom', 'OK', {
       totalTimeLossSec: 30,
     });
     const lessBom = makeCompetitor('less-bom', 'OK', {
-      totalTimeLossSec: 12,
+      publicTotalTimeLossSec: 12,
     });
     const forest = makeCompetitor('forest', 'IN_FOREST');
 

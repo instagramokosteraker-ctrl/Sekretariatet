@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Award, Clock, Compass, Sparkles, Star, X } from 'lucide-react';
-import type { CompClass, Course } from '../types/sportident';
+import type { CompClass, Course, SplitLegResult } from '../types/sportident';
 import {
   formatDurationMmSs,
   formatSecondsAsClock,
@@ -67,7 +67,14 @@ export function RunnerSplitCardModal({
   // Deterministic schematic orienteering map coordinates (IOF Start triangle -> Controls -> Double Finish circle)
   const schematicNodes = useMemo(() => {
     if (!runner) return [];
-    const splits = runner.validation?.splits ?? [];
+    const splits: SplitLegResult[] =
+      runner.validation?.splits ??
+      runner.publicCourseSplits?.map((split) => ({
+        ...split,
+        label: split.controlCode === 999 ? 'Mål' : `(${split.controlCode})`,
+        punchTimeSec: null,
+      })) ??
+      [];
     const ctrlCodes =
       splits.length > 0
         ? splits.map((s) => s.controlCode)
@@ -127,8 +134,18 @@ export function RunnerSplitCardModal({
   if (!runner) return null;
 
   const val = runner.validation;
+  const splits: SplitLegResult[] =
+    val?.splits ??
+    runner.publicCourseSplits?.map((split) => ({
+      ...split,
+      label: split.controlCode === 999 ? 'Mål' : `(${split.controlCode})`,
+      punchTimeSec: null,
+    })) ??
+    [];
+  const totalTimeLossSec =
+    val?.totalTimeLossSec ?? runner.publicTotalTimeLossSec;
   const legWinsCount =
-    val?.splits.filter((s) => s.legRank === 1 && s.status === 'OK').length ?? 0;
+    splits.filter((s) => s.legRank === 1 && s.status === 'OK').length;
 
   return (
     <div
@@ -214,14 +231,14 @@ export function RunnerSplitCardModal({
             <>
               <div
                 className={`mt-0.5 font-mono tabular-nums text-sm font-semibold ${
-                  (val?.totalTimeLossSec ?? 0) > 0
+                  (totalTimeLossSec ?? 0) > 0
                     ? 'text-amber-700 dark:text-amber-400'
                     : 'text-emerald-700 dark:text-emerald-400'
                 }`}
               >
-                {val?.totalTimeLossSec !== undefined && val?.totalTimeLossSec !== null
-                  ? val.totalTimeLossSec > 0
-                    ? `+${formatDurationMmSs(val.totalTimeLossSec)}`
+                {totalTimeLossSec !== undefined && totalTimeLossSec !== null
+                  ? totalTimeLossSec > 0
+                    ? `+${formatDurationMmSs(totalTimeLossSec)}`
                     : '0:00'
                   : '—'}
               </div>
@@ -450,7 +467,7 @@ export function RunnerSplitCardModal({
 
       {/* Detailed Leg-by-Leg Split Table (Responsive Zero-Scroll) */}
       <div>
-        {val && val.splits.length > 0 ? (
+        {splits.length > 0 ? (
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
               <tr>
@@ -466,7 +483,7 @@ export function RunnerSplitCardModal({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80 font-mono tabular-nums">
-              {val.splits.map((s) => {
+              {splits.map((s) => {
                 const hasBom = (s.timeLossSec ?? 0) >= 12;
                 return (
                   <tr

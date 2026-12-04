@@ -80,6 +80,7 @@ describe('public result projection', () => {
       ...competitor,
       validation: {
         ...competitor.validation!,
+        totalTimeLossSec: 18,
         splits: [
           {
             order: 1,
@@ -89,6 +90,7 @@ describe('public result projection', () => {
             punchTimeSec: 36120,
             cumulativeSec: 115,
             legSec: 115,
+            timeLossSec: 18,
           },
         ],
       },
@@ -101,8 +103,10 @@ describe('public result projection', () => {
         status: 'OK',
         legSec: 115,
         cumulativeSec: 115,
+        timeLossSec: 18,
       },
     ]);
+    expect(createPublicResultDocument('event-1', withSplits).totalTimeLossSec).toBe(18);
     expect(toPublicCompetitorResult(withSplits).courseSplits).toEqual([
       {
         order: 1,
@@ -110,8 +114,12 @@ describe('public result projection', () => {
         status: 'OK',
         legSec: 115,
         cumulativeSec: 115,
+        timeLossSec: 18,
       },
     ]);
+    expect(toPublicCompetitorResult(withSplits).totalTimeLossSec).toBe(18);
+    expect(toPublicResultCompetitor(toPublicCompetitorResult(withSplits)))
+      .toMatchObject({ publicTotalTimeLossSec: 18 });
   });
 
   it('parses a safe projection and adapts it without restoring private fields', () => {
@@ -152,6 +160,10 @@ describe('public result projection', () => {
       competitorId: 'runner-1',
       status: 'IN_FOREST',
       bib: 12,
+      classId: 'class-1',
+      startTimeSec: 36005,
+      finishTimeSec: null,
+      runningTimeSec: null,
     })!;
 
     expect(preservePublicCourseSplits([firestoreResult], [loadedResult])[0].courseSplits)
@@ -162,6 +174,59 @@ describe('public result projection', () => {
         [loadedResult]
       )[0].courseSplits
     ).toEqual([]);
+  });
+
+  it('preserves API Bom values when a Firestore snapshot lacks the new projection fields', () => {
+    const loadedResult = toPublicCompetitorResult({
+    ...competitor,
+    status: 'OK',
+    runningTimeSec: 115,
+    finishTimeSec: 36120,
+    validation: {
+      ...competitor.validation!,
+      totalTimeLossSec: 18,
+      splits: [
+        {
+          order: 1,
+          controlCode: 31,
+          label: '(31)',
+          status: 'OK',
+          punchTimeSec: 36120,
+          cumulativeSec: 115,
+          legSec: 115,
+          timeLossSec: 18,
+        },
+      ],
+    },
+    });
+    const staleFirestoreResult = {
+    ...loadedResult,
+    courseSplits: loadedResult.courseSplits?.map(
+      ({ timeLossSec: _timeLossSec, ...split }) => split
+    ),
+    totalTimeLossSec: undefined,
+    };
+
+    const preserved = preservePublicCourseSplits(
+    [staleFirestoreResult],
+    [loadedResult]
+    )[0];
+
+    expect(preserved.totalTimeLossSec).toBe(18);
+    expect(preserved.courseSplits?.[0].timeLossSec).toBe(18);
+
+    const changedClass = preservePublicCourseSplits(
+      [
+        {
+          ...staleFirestoreResult,
+          classId: 'class-2',
+          courseSplits: undefined,
+        },
+      ],
+      [loadedResult]
+    )[0];
+    expect(changedClass.totalTimeLossSec).toBeUndefined();
+    expect(changedClass.courseSplits).toBeUndefined();
   });
 
   it('keeps API public result rows free of SI-card and validation data', () => {

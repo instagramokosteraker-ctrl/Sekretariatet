@@ -137,7 +137,11 @@ function getSelectedTime(
   passage: LivePassageProgress
 ): number | null {
   if (sortMode.kind === 'bom') {
-    return competitor.validation?.totalTimeLossSec ?? null;
+    return (
+      competitor.validation?.totalTimeLossSec ??
+      competitor.publicTotalTimeLossSec ??
+      null
+    );
   }
   if (sortMode.kind === 'radio') {
     const actualTime = getActualRadioTime(competitor, sortMode.controlCode);

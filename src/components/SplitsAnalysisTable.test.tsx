@@ -102,8 +102,16 @@ describe('SplitsAnalysisTable', () => {
     const publicRunner: CompetitorWithEffectiveStatus = {
       ...runner,
       validation: null,
+      publicTotalTimeLossSec: 43,
       publicCourseSplits: [
-        { order: 1, controlCode: 31, status: 'OK', legSec: 300, cumulativeSec: 300 },
+        {
+          order: 1,
+          controlCode: 31,
+          status: 'OK',
+          legSec: 300,
+          cumulativeSec: 300,
+          timeLossSec: 18,
+        },
         { order: 2, controlCode: 35, status: 'OK', legSec: 420, cumulativeSec: 720 },
       ],
     };
@@ -121,6 +129,8 @@ describe('SplitsAnalysisTable', () => {
     expect(markup).toContain('05:00');
     expect(markup).toContain('07:00');
     expect(markup).toContain('12:00');
+    expect(markup).toContain('+00:43');
+    expect(markup).toContain('+00:18 bom');
   });
 
   it('leaves controls from other variants blank instead of marking them missing', () => {

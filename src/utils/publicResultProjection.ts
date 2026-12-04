@@ -31,6 +31,7 @@ export interface PublicResultDocument extends Record<string, unknown> {
   runningTimeSec: number;
   radioSplits?: RadioSplit[];
   courseSplits?: PublicCourseSplit[];
+  totalTimeLossSec?: number | null;
 }
 
 export function preservePublicCourseSplits(
@@ -38,15 +39,73 @@ export function preservePublicCourseSplits(
   previouslyLoadedResults: PublicCompetitorResult[]
 ): PublicCompetitorResult[] {
   const previousById = new Map(
-    previouslyLoadedResults.map((result) => [result.id, result.courseSplits])
+    previouslyLoadedResults.map((result) => [result.id, result])
   );
   return results.map((result) => {
-    if (result.courseSplits !== undefined || !previousById.has(result.id)) {
-      return result;
-    }
+    const previous = previousById.get(result.id);
+    if (!previous) return result;
+    const sameCourseSplits =
+      result.courseSplits === undefined ||
+      previous.courseSplits === undefined ||
+      (result.courseSplits.length === previous.courseSplits.length &&
+        result.courseSplits.every((split) => {
+          const previousSplit = previous.courseSplits?.find(
+            (candidate) =>
+              candidate.order === split.order &&
+              candidate.controlCode === split.controlCode
+          );
+          return (
+            previousSplit?.status === split.status &&
+            previousSplit.legSec === split.legSec &&
+            previousSplit.cumulativeSec === split.cumulativeSec
+          );
+        }));
+    const sameBomBasis =
+      previous.classId === result.classId &&
+      previous.status === result.status &&
+      previous.startTimeSec === result.startTimeSec &&
+      previous.finishTimeSec === result.finishTimeSec &&
+      previous.runningTimeSec === result.runningTimeSec &&
+      sameCourseSplits;
+    const courseSplits =
+      result.courseSplits === undefined
+        ? sameBomBasis
+          ? previous.courseSplits
+          : undefined
+        : sameBomBasis && previous.courseSplits
+          ? result.courseSplits.map((split) => {
+              if (split.timeLossSec !== undefined) return split;
+              const previousSplit = previous.courseSplits?.find(
+                (candidate) =>
+                  candidate.order === split.order &&
+                  candidate.controlCode === split.controlCode
+              );
+              if (
+                previousSplit?.timeLossSec === undefined ||
+                previousSplit.status !== split.status ||
+                previousSplit.legSec !== split.legSec ||
+                previousSplit.cumulativeSec !== split.cumulativeSec
+              ) {
+                return split;
+              }
+              return { ...split, timeLossSec: previousSplit.timeLossSec };
+            })
+          : result.courseSplits;
+    const totalTimeLossSec =
+      result.totalTimeLossSec === undefined && sameBomBasis
+        ? previous.totalTimeLossSec
+        : result.totalTimeLossSec;
+    if (courseSplits === undefined && totalTimeLossSec === undefined) return result;
     return {
       ...result,
-      courseSplits: previousById.get(result.id),
+      ...(courseSplits !== undefined &&
+      (result.courseSplits === undefined || courseSplits !== result.courseSplits)
+        ? { courseSplits }
+        : {}),
+      ...(result.totalTimeLossSec === undefined &&
+      totalTimeLossSec !== undefined
+        ? { totalTimeLossSec }
+        : {}),
     };
   });
 }
@@ -66,6 +125,7 @@ export function projectPublicCourseSplits(value: unknown): PublicCourseSplit[] {
       split.cumulativeSec === null
         ? null
         : boundedInteger(split.cumulativeSec, 0, 86400, -1);
+    const timeLossSec = projectPublicTimeLossSec(split.timeLossSec);
     const status = split.status;
     if (
       order === 0 ||
@@ -82,6 +142,7 @@ export function projectPublicCourseSplits(value: unknown): PublicCourseSplit[] {
       status,
       legSec,
       cumulativeSec,
+      ...(timeLossSec === undefined ? {} : { timeLossSec }),
     }];
   }).slice(0, 129);
 }
@@ -92,10 +153,20 @@ function isPublicCourseSplitStatus(
   return value === 'OK' || value === 'MISSING' || value === 'BROKEN_CTRL';
 }
 
+function projectPublicTimeLossSec(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const seconds = boundedInteger(value, 0, 86400, -1);
+  return seconds < 0 ? undefined : seconds;
+}
+
 export function createPublicResultDocument(
   competitionId: string,
   competitor: Competitor
 ): PublicResultDocument {
+  const totalTimeLossSec = projectPublicTimeLossSec(
+    competitor.validation?.totalTimeLossSec
+  );
   return {
     competitionId,
     competitorId: competitor.id,
@@ -110,12 +181,16 @@ export function createPublicResultDocument(
     runningTimeSec: encodeSec(competitor.runningTimeSec),
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
     courseSplits: projectPublicCourseSplits(competitor.validation?.splits),
+    ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
   };
 }
 
 export function toPublicCompetitorResult(
   competitor: Competitor
 ): PublicCompetitorResult {
+  const totalTimeLossSec = projectPublicTimeLossSec(
+    competitor.validation?.totalTimeLossSec
+  );
   return {
     id: competitor.id,
     bib: competitor.bib,
@@ -129,6 +204,7 @@ export function toPublicCompetitorResult(
     runningTimeSec: competitor.runningTimeSec,
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
     courseSplits: projectPublicCourseSplits(competitor.validation?.splits),
+    ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
   };
 }
 
@@ -137,8 +213,12 @@ export function createPublicResultDocumentFromFirestore(
   competitorId: string,
   data: Record<string, unknown>,
   radioSplits?: unknown,
-  courseSplits?: unknown
+  courseSplits?: unknown,
+  totalTimeLossSec?: unknown
 ): PublicResultDocument {
+  const projectedTimeLossSec = projectPublicTimeLossSec(
+    totalTimeLossSec === undefined ? data.totalTimeLossSec : totalTimeLossSec
+  );
   return {
     competitionId,
     competitorId,
@@ -157,6 +237,9 @@ export function createPublicResultDocumentFromFirestore(
     ...(courseSplits === undefined
       ? {}
       : { courseSplits: projectPublicCourseSplits(courseSplits) }),
+    ...(projectedTimeLossSec === undefined
+      ? {}
+      : { totalTimeLossSec: projectedTimeLossSec }),
   };
 }
 
@@ -185,13 +268,18 @@ export function parsePublicResultDocument(
     ...(Object.prototype.hasOwnProperty.call(data, 'courseSplits')
       ? { courseSplits: projectPublicCourseSplits(data.courseSplits) }
       : {}),
+    ...(Object.prototype.hasOwnProperty.call(data, 'totalTimeLossSec')
+      ? {
+          totalTimeLossSec: projectPublicTimeLossSec(data.totalTimeLossSec) ?? null,
+        }
+      : {}),
   };
 }
 
 export function toPublicResultCompetitor(
   result: PublicCompetitorResult
 ): Competitor {
-  const { courseSplits, ...publicResult } = result;
+  const { courseSplits, totalTimeLossSec, ...publicResult } = result;
   return {
     ...publicResult,
     siNumber: 0,
@@ -207,6 +295,9 @@ export function toPublicResultCompetitor(
     rawReadout: null,
     validation: null,
     publicCourseSplits: projectPublicCourseSplits(courseSplits),
+    ...(totalTimeLossSec === undefined
+      ? {}
+      : { publicTotalTimeLossSec: totalTimeLossSec }),
   };
 }
 

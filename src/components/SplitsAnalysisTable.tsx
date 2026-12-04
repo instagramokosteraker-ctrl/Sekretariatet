@@ -861,6 +861,9 @@ export function SplitsAnalysisTable({
                           r.validation?.rogainingPoints !== null
                             ? r.validation.rogainingPoints - leaderPts
                             : null;
+                        const totalTimeLossSec =
+                          r.validation?.totalTimeLossSec ??
+                          r.publicTotalTimeLossSec;
 
                         const isExpanded = expandedRunnerId === r.id;
                         const totalCols = detailedView
@@ -1208,11 +1211,11 @@ export function SplitsAnalysisTable({
                               <td
                                 className="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap"
                               >
-                                {r.validation?.totalTimeLossSec !== undefined &&
-                                r.validation?.totalTimeLossSec !== null ? (
-                                  r.validation.totalTimeLossSec > 0 ? (
+                                {totalTimeLossSec !== undefined &&
+                                totalTimeLossSec !== null ? (
+                                  totalTimeLossSec > 0 ? (
                                     <span className="font-semibold text-amber-700 dark:text-amber-400">
-                                      +{formatDurationMmSs(r.validation.totalTimeLossSec)}
+                                      +{formatDurationMmSs(totalTimeLossSec)}
                                     </span>
                                   ) : (
                                     <span className="text-emerald-700 dark:text-emerald-400">
