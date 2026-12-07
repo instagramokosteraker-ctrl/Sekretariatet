@@ -3,6 +3,7 @@ import { ArrowDown, Edit2, FileCode, Plus, Trash2, X } from 'lucide-react';
 import type {
   ClassCompetitionFormat,
   CompClass,
+  CompetitionFormat,
   Competitor,
   Course,
 } from '../types/sportident';
@@ -17,6 +18,7 @@ import {
 import { calculateControlIntakeStatus } from '../utils/controlIntakeStatus';
 
 interface CoursesClassesViewProps {
+  competitionFormat: CompetitionFormat;
   courses: Course[];
   classes: CompClass[];
   competitors: Competitor[];
@@ -37,6 +39,7 @@ interface CoursesClassesViewProps {
 }
 
 export function CoursesClassesView({
+  competitionFormat,
   courses,
   classes,
   competitors,
@@ -109,7 +112,9 @@ export function CoursesClassesView({
     setClimbMeters(String(c.climbMeters));
     setControlsText(c.controls.join(', '));
     setControlPointsText(
-      c.controls
+      (c.controlDefinitions?.length
+        ? c.controlDefinitions.map((item) => item.code)
+        : c.controls)
         .map((code) => {
           const definition = c.controlDefinitions?.find((item) => item.code === code);
           return `${code}:${definition?.points ?? Math.max(10, Math.floor(code / 10) * 10)}`;
@@ -165,7 +170,8 @@ export function CoursesClassesView({
 
   const submitCourse = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedControls = controlsText
+    const isRogaining = competitionFormat === 'ROGAINING';
+    const orderedControls = controlsText
       .split(/[\s,;-]+/)
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isFinite(n) && n > 0 && n <= 511);
@@ -181,6 +187,8 @@ export function CoursesClassesView({
       pointEntries.some(
         ({ code, points }) =>
           !Number.isInteger(code) ||
+          code < 1 ||
+          code > 511 ||
           !Number.isInteger(points) ||
           points < 0 ||
           points > 10000
@@ -189,10 +197,21 @@ export function CoursesClassesView({
       setCourseActionError('Ange kontrollpoäng som kontrollkod:poäng, till exempel 31:30.');
       return;
     }
+    const parsedControls = isRogaining
+      ? [...new Set(pointEntries.map(({ code }) => code))]
+      : orderedControls;
     const pointsByCode = new Map(
       pointEntries.map(({ code, points }) => [code, points])
     );
-    if (!courseName.trim() || parsedControls.length === 0) return;
+    if (!courseName.trim()) return;
+    if (parsedControls.length === 0) {
+      setCourseActionError(
+        isRogaining
+          ? 'Ange minst en kontroll med poäng, till exempel 31:30.'
+          : 'Ange minst en kontrollkod i ordningsföljd.'
+      );
+      return;
+    }
 
     setCourseActionError(null);
     try {
@@ -655,20 +674,26 @@ export function CoursesClassesView({
               />
             </div>
 
-            <div className="sm:col-span-4">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Kontrollkoder i ordningsföljd
-              </label>
-              <input
-                type="text"
-                value={controlsText}
-                onChange={(e) => setControlsText(e.target.value)}
-                placeholder="31, 38, 42, 55, 61, 100"
-                className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
-                required
-              />
-            </div>
-            <div className="sm:col-span-8">
+            {competitionFormat !== 'ROGAINING' && (
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Kontrollkoder i ordningsföljd
+                </label>
+                <input
+                  type="text"
+                  value={controlsText}
+                  onChange={(e) => setControlsText(e.target.value)}
+                  placeholder="31, 38, 42, 55, 61, 100"
+                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                  required
+                />
+              </div>
+            )}
+            <div
+              className={
+                competitionFormat === 'ROGAINING' ? 'sm:col-span-12' : 'sm:col-span-8'
+              }
+            >
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Rogainingpoäng per kontroll (kod:poäng)
               </label>
@@ -678,6 +703,7 @@ export function CoursesClassesView({
                 onChange={(e) => setControlPointsText(e.target.value)}
                 placeholder="31:30, 42:40, 55:50"
                 className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                required={competitionFormat === 'ROGAINING'}
               />
               <p className="mt-1 text-[11px] text-slate-500">
                 Obligatoriska kontroller kan konfigureras i datamodellen men påverkar inte resultat ännu.

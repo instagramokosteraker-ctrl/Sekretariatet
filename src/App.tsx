@@ -5136,6 +5136,7 @@ export default function App() {
 
               {activeTab === 'courses' && (
                 <CoursesClassesView
+                  competitionFormat={competition.format ?? 'ORIENTEERING'}
                   courses={courses}
                   classes={classes}
                   competitors={competitors}
