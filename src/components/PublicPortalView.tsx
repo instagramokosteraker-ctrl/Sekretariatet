@@ -905,7 +905,17 @@ export function PublicPortalView({
               {/* Results Grouping Bar */}
               {activeTab === 'RESULTS' && (
                 <div className="flex items-center justify-between gap-2">
-                  {resultsGrouping === 'CLASS' && (
+                  {resultsGrouping === 'CLASS' &&
+                    raceData.competition.format !== 'ROGAINING' &&
+                    (selectedClassId === 'ALL'
+                      ? raceData.classes.some(
+                          (compClass) => compClass.classFormat !== 'ROGAINING'
+                        )
+                      : raceData.classes.some(
+                          (compClass) =>
+                            compClass.id === selectedClassId &&
+                            compClass.classFormat !== 'ROGAINING'
+                        )) && (
                     <div
                       className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit"
                       role="tablist"

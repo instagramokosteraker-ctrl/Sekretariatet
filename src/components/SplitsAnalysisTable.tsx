@@ -298,6 +298,15 @@ export function SplitsAnalysisTable({
   const hasCustomSort = Object.values(sortByClass).some(
     (mode) => mode.kind !== 'default'
   );
+  const hasOrienteeringClassInView =
+    competitionFormat !== 'ROGAINING' &&
+    (selectedClassId === 'ALL'
+      ? classes.some((compClass) => compClass.classFormat !== 'ROGAINING')
+      : classes.some(
+          (compClass) =>
+            compClass.id === selectedClassId &&
+            compClass.classFormat !== 'ROGAINING'
+        ));
 
   return (
     <div className="space-y-3">
@@ -334,7 +343,7 @@ export function SplitsAnalysisTable({
           {classFilterExtra}
         </div>
         <div className="flex items-center gap-2">
-          {showViewModeControls && (
+          {showViewModeControls && hasOrienteeringClassInView && (
             <div
               className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit"
               role="tablist"
@@ -860,6 +869,13 @@ export function SplitsAnalysisTable({
                           r.publicTotalTimeLossSec;
 
                         const isExpanded = expandedRunnerId === r.id;
+                        const rogainingControlCount =
+                          r.validation?.splits.filter(
+                            (split) => split.controlCode !== 999
+                          ).length ??
+                          r.publicCourseSplits?.filter(
+                            (split) => split.controlCode !== 999
+                          ).length;
                         const totalCols =
                           4 +
                           visibleLegColumns.length +
@@ -1167,8 +1183,8 @@ export function SplitsAnalysisTable({
                             {isRogaining ? (
                               <>
                                 <td className="hidden sm:table-cell py-1.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                                  {r.validation
-                                    ? `${Math.max(0, r.validation.splits.length - 1)} st`
+                                  {rogainingControlCount !== undefined
+                                    ? `${rogainingControlCount} st`
                                     : '—'}
                                 </td>
                                 <td className="hidden md:table-cell py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
