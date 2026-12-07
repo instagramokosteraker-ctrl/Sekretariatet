@@ -274,6 +274,9 @@ service cloud.firestore {
           'statusOverride',
           'zeroTimeStr',
           'zeroTimeSec',
+          'format',
+          'rogainingMaxTimeSec',
+          'rogainingPenaltyPerMin',
           'arenaInfo',
           'seriesName',
           'rocUnitId',
@@ -303,6 +306,18 @@ service cloud.firestore {
         (data.status == 'LIVE' || data.status == 'UPCOMING' || data.status == 'COMPLETED') &&
         data.zeroTimeStr is string && data.zeroTimeStr.size() >= 5 && data.zeroTimeStr.size() <= 8 && data.zeroTimeStr.matches('^\\d{2}:\\d{2}(:\\d{2})?$') &&
         data.zeroTimeSec is int && data.zeroTimeSec >= 0 && data.zeroTimeSec <= 86400 &&
+        (
+          !data.keys().hasAny(['format']) ||
+          data.format == 'ORIENTEERING' || data.format == 'ROGAINING'
+        ) &&
+        (
+          !data.keys().hasAny(['rogainingMaxTimeSec']) ||
+          (data.rogainingMaxTimeSec is int && data.rogainingMaxTimeSec >= 60 && data.rogainingMaxTimeSec <= 86400)
+        ) &&
+        (
+          !data.keys().hasAny(['rogainingPenaltyPerMin']) ||
+          (data.rogainingPenaltyPerMin is int && data.rogainingPenaltyPerMin >= 0 && data.rogainingPenaltyPerMin <= 10000)
+        ) &&
         data.arenaInfo is string && data.arenaInfo.size() <= 500 &&
         data.seriesName is string && data.seriesName.size() <= 80 &&
         (
@@ -386,6 +401,7 @@ service cloud.firestore {
           'lengthMeters',
           'climbMeters',
           'controls',
+          'controlDefinitions',
           'ownerUid',
           'createdAt',
           'updatedAt'
@@ -397,6 +413,30 @@ service cloud.firestore {
         data.climbMeters is int && data.climbMeters >= 0 && data.climbMeters <= 20000 &&
         data.controls is list && data.controls.size() <= 128 &&
         (data.controls.size() == 0 || data.controls[0] is int) &&
+        (
+          !data.keys().hasAny(['controlDefinitions']) ||
+          (
+            data.controlDefinitions is list &&
+            data.controlDefinitions.size() <= 128 &&
+            (
+              data.controlDefinitions.size() == 0 ||
+              (
+                data.controlDefinitions[0] is map &&
+                data.controlDefinitions[0].keys().hasOnly(['code', 'points', 'mandatory']) &&
+                data.controlDefinitions[0].code is int &&
+                data.controlDefinitions[0].code >= 1 &&
+                data.controlDefinitions[0].code <= 999 &&
+                data.controlDefinitions[0].points is int &&
+                data.controlDefinitions[0].points >= 0 &&
+                data.controlDefinitions[0].points <= 10000 &&
+                (
+                  !data.controlDefinitions[0].keys().hasAny(['mandatory']) ||
+                  data.controlDefinitions[0].mandatory is bool
+                )
+              )
+            )
+          )
+        ) &&
         isValidId(data.ownerUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1254,6 +1294,9 @@ service cloud.firestore {
               'statusOverride',
               'zeroTimeStr',
               'zeroTimeSec',
+              'format',
+              'rogainingMaxTimeSec',
+              'rogainingPenaltyPerMin',
               'arenaInfo',
               'seriesName',
               'rocUnitId',
@@ -1282,6 +1325,9 @@ service cloud.firestore {
               'statusOverride',
               'zeroTimeStr',
               'zeroTimeSec',
+              'format',
+              'rogainingMaxTimeSec',
+              'rogainingPenaltyPerMin',
               'arenaInfo',
               'seriesName',
               'rocUnitId',
@@ -1505,6 +1551,7 @@ service cloud.firestore {
                 'lengthMeters',
                 'climbMeters',
                 'controls',
+                'controlDefinitions',
                 'updatedAt'
               ]) &&
               isAdmin()
@@ -1516,6 +1563,7 @@ service cloud.firestore {
                 'lengthMeters',
                 'climbMeters',
                 'controls',
+                'controlDefinitions',
                 'updatedAt'
               ])
             )
@@ -1917,6 +1965,10 @@ service cloud.firestore {
               'runningTimeSec',
               'radioSplits',
               'courseSplits',
+              'rogainingPoints',
+              'rogainingGrossPoints',
+              'rogainingOvertimePenalty',
+              'rogainingOvertimeSec',
               'updatedAt'
             ]) &&
             data.competitionId == competitionId &&
@@ -1943,6 +1995,26 @@ service cloud.firestore {
             data.finishTimeSec >= -1 && data.finishTimeSec <= 86400 &&
             data.runningTimeSec is int &&
             data.runningTimeSec >= -1 && data.runningTimeSec <= 86400 &&
+            (
+              !('rogainingPoints' in data) ||
+              data.rogainingPoints == null ||
+              (data.rogainingPoints is int && data.rogainingPoints >= -100000 && data.rogainingPoints <= 100000)
+            ) &&
+            (
+              !('rogainingGrossPoints' in data) ||
+              data.rogainingGrossPoints == null ||
+              (data.rogainingGrossPoints is int && data.rogainingGrossPoints >= 0 && data.rogainingGrossPoints <= 100000)
+            ) &&
+            (
+              !('rogainingOvertimePenalty' in data) ||
+              data.rogainingOvertimePenalty == null ||
+              (data.rogainingOvertimePenalty is int && data.rogainingOvertimePenalty >= 0 && data.rogainingOvertimePenalty <= 100000)
+            ) &&
+            (
+              !('rogainingOvertimeSec' in data) ||
+              data.rogainingOvertimeSec == null ||
+              (data.rogainingOvertimeSec is int && data.rogainingOvertimeSec >= 0 && data.rogainingOvertimeSec <= 86400)
+            ) &&
             (!('radioSplits' in data) ||
               (data.radioSplits is list && data.radioSplits.size() <= 192)) &&
             validPublicCourseSplits(data) &&

@@ -52,6 +52,7 @@ export function CoursesClassesView({
   const [lengthMeters, setLengthMeters] = useState('4200');
   const [climbMeters, setClimbMeters] = useState('110');
   const [controlsText, setControlsText] = useState('31, 42, 55, 100');
+  const [controlPointsText, setControlPointsText] = useState('31:30, 42:40, 55:50, 100:100');
   const [courseActionError, setCourseActionError] = useState<string | null>(null);
 
   const [classModalOpen, setClassModalOpen] = useState(false);
@@ -96,6 +97,7 @@ export function CoursesClassesView({
     setLengthMeters('4200');
     setClimbMeters('110');
     setControlsText('31, 42, 55, 100');
+    setControlPointsText('31:30, 42:40, 55:50, 100:100');
     setCourseModalOpen(true);
   };
 
@@ -106,6 +108,14 @@ export function CoursesClassesView({
     setLengthMeters(String(c.lengthMeters));
     setClimbMeters(String(c.climbMeters));
     setControlsText(c.controls.join(', '));
+    setControlPointsText(
+      c.controls
+        .map((code) => {
+          const definition = c.controlDefinitions?.find((item) => item.code === code);
+          return `${code}:${definition?.points ?? Math.max(10, Math.floor(code / 10) * 10)}`;
+        })
+        .join(', ')
+    );
     setCourseModalOpen(true);
   };
 
@@ -159,6 +169,29 @@ export function CoursesClassesView({
       .split(/[\s,;-]+/)
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isFinite(n) && n > 0 && n <= 511);
+    const pointEntries = controlPointsText
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const [rawCode, rawPoints] = entry.split(':').map((part) => part.trim());
+        return { code: Number(rawCode), points: Number(rawPoints) };
+      });
+    if (
+      pointEntries.some(
+        ({ code, points }) =>
+          !Number.isInteger(code) ||
+          !Number.isInteger(points) ||
+          points < 0 ||
+          points > 10000
+      )
+    ) {
+      setCourseActionError('Ange kontrollpoäng som kontrollkod:poäng, till exempel 31:30.');
+      return;
+    }
+    const pointsByCode = new Map(
+      pointEntries.map(({ code, points }) => [code, points])
+    );
     if (!courseName.trim() || parsedControls.length === 0) return;
 
     setCourseActionError(null);
@@ -169,6 +202,15 @@ export function CoursesClassesView({
           lengthMeters: Number(lengthMeters) || 3500,
           climbMeters: Number(climbMeters) || 80,
           controls: parsedControls,
+          controlDefinitions: parsedControls.map((code) => ({
+            code,
+            points:
+              pointsByCode.get(code) ??
+              Math.max(10, Math.floor(code / 10) * 10),
+            mandatory:
+              editingCourse?.controlDefinitions?.find((item) => item.code === code)
+                ?.mandatory ?? false,
+          })),
         },
         editingCourse?.id
       );
@@ -625,6 +667,21 @@ export function CoursesClassesView({
                 className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
                 required
               />
+            </div>
+            <div className="sm:col-span-8">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Rogainingpoäng per kontroll (kod:poäng)
+              </label>
+              <input
+                type="text"
+                value={controlPointsText}
+                onChange={(e) => setControlPointsText(e.target.value)}
+                placeholder="31:30, 42:40, 55:50"
+                className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Obligatoriska kontroller kan konfigureras i datamodellen men påverkar inte resultat ännu.
+              </p>
             </div>
 
             <div className="sm:col-span-12 flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">

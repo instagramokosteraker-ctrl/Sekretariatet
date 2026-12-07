@@ -1,6 +1,7 @@
 import type {
   CardPunch,
   CompClass,
+  CompetitionMeta,
   Competitor,
   Course,
   EmergencySettings,
@@ -47,7 +48,11 @@ export function calculateReadoutReassignmentPreview(
   classes: CompClass[],
   courses: Course[],
   zeroTimeSec: number,
-  emergency: EmergencySettings
+  emergency: EmergencySettings,
+  competition?: Pick<
+    CompetitionMeta,
+    'format' | 'rogainingMaxTimeSec' | 'rogainingPenaltyPerMin'
+  >
 ): ReadoutReassignmentPreview {
   if (!sourceCompetitorId || target.id === sourceCompetitorId) {
     throw new Error('Välj en annan löpare än den nuvarande matchningen.');
@@ -104,7 +109,8 @@ export function calculateReadoutReassignmentPreview(
     effectiveStart,
     finishTimeSec,
     readout.punches,
-    emergency
+    emergency,
+    competition
   );
   const status: ReassignableReadoutResultStatus = source.status;
   const correctedCompetitor: Competitor = {

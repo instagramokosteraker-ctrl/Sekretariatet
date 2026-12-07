@@ -37,6 +37,10 @@ export interface PublicResultDocument extends Record<string, unknown> {
   totalTimeLossSec?: number | null;
   idealTimeSec?: number | null;
   mistakeFreeTimeSec?: number | null;
+  rogainingPoints?: number | null;
+  rogainingGrossPoints?: number | null;
+  rogainingOvertimePenalty?: number | null;
+  rogainingOvertimeSec?: number | null;
 }
 
 export function preservePublicCourseSplits(
@@ -107,11 +111,31 @@ export function preservePublicCourseSplits(
       result.mistakeFreeTimeSec === undefined && sameBomBasis
         ? previous.mistakeFreeTimeSec
         : result.mistakeFreeTimeSec;
+    const rogainingPoints =
+      result.rogainingPoints === undefined && sameBomBasis
+        ? previous.rogainingPoints
+        : result.rogainingPoints;
+    const rogainingGrossPoints =
+      result.rogainingGrossPoints === undefined && sameBomBasis
+        ? previous.rogainingGrossPoints
+        : result.rogainingGrossPoints;
+    const rogainingOvertimePenalty =
+      result.rogainingOvertimePenalty === undefined && sameBomBasis
+        ? previous.rogainingOvertimePenalty
+        : result.rogainingOvertimePenalty;
+    const rogainingOvertimeSec =
+      result.rogainingOvertimeSec === undefined && sameBomBasis
+        ? previous.rogainingOvertimeSec
+        : result.rogainingOvertimeSec;
     if (
       courseSplits === undefined &&
       totalTimeLossSec === undefined &&
       idealTimeSec === undefined &&
-      mistakeFreeTimeSec === undefined
+      mistakeFreeTimeSec === undefined &&
+      rogainingPoints === undefined &&
+      rogainingGrossPoints === undefined &&
+      rogainingOvertimePenalty === undefined &&
+      rogainingOvertimeSec === undefined
     ) {
       return result;
     }
@@ -131,6 +155,21 @@ export function preservePublicCourseSplits(
       ...(result.mistakeFreeTimeSec === undefined &&
       mistakeFreeTimeSec !== undefined
         ? { mistakeFreeTimeSec }
+        : {}),
+      ...(result.rogainingPoints === undefined && rogainingPoints !== undefined
+        ? { rogainingPoints }
+        : {}),
+      ...(result.rogainingGrossPoints === undefined &&
+      rogainingGrossPoints !== undefined
+        ? { rogainingGrossPoints }
+        : {}),
+      ...(result.rogainingOvertimePenalty === undefined &&
+      rogainingOvertimePenalty !== undefined
+        ? { rogainingOvertimePenalty }
+        : {}),
+      ...(result.rogainingOvertimeSec === undefined &&
+      rogainingOvertimeSec !== undefined
+        ? { rogainingOvertimeSec }
         : {}),
     };
   });
@@ -236,6 +275,13 @@ function projectPublicRank(value: unknown): number | null | undefined {
   return rank < 0 ? undefined : rank;
 }
 
+function projectRogainingScore(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const score = boundedInteger(value, -100000, 100000, -100001);
+  return score < -100000 ? undefined : score;
+}
+
 export function createPublicResultDocument(
   competitionId: string,
   competitor: Competitor
@@ -245,6 +291,16 @@ export function createPublicResultDocument(
   const idealTimeSec = projectPublicTimeLossSec(validation?.idealTimeSec);
   const mistakeFreeTimeSec = projectPublicTimeLossSec(
     validation?.mistakeFreeTimeSec
+  );
+  const rogainingPoints = projectRogainingScore(validation?.rogainingPoints);
+  const rogainingGrossPoints = projectRogainingScore(
+    validation?.rogainingGrossPoints
+  );
+  const rogainingOvertimePenalty = projectRogainingScore(
+    validation?.rogainingOvertimePenalty
+  );
+  const rogainingOvertimeSec = projectPublicTimeLossSec(
+    validation?.rogainingOvertimeSec
   );
   return {
     competitionId,
@@ -263,6 +319,10 @@ export function createPublicResultDocument(
     ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
     ...(idealTimeSec === undefined ? {} : { idealTimeSec }),
     ...(mistakeFreeTimeSec === undefined ? {} : { mistakeFreeTimeSec }),
+    ...(rogainingPoints === undefined ? {} : { rogainingPoints }),
+    ...(rogainingGrossPoints === undefined ? {} : { rogainingGrossPoints }),
+    ...(rogainingOvertimePenalty === undefined ? {} : { rogainingOvertimePenalty }),
+    ...(rogainingOvertimeSec === undefined ? {} : { rogainingOvertimeSec }),
   };
 }
 
@@ -274,6 +334,16 @@ export function toPublicCompetitorResult(
   const idealTimeSec = projectPublicTimeLossSec(validation?.idealTimeSec);
   const mistakeFreeTimeSec = projectPublicTimeLossSec(
     validation?.mistakeFreeTimeSec
+  );
+  const rogainingPoints = projectRogainingScore(validation?.rogainingPoints);
+  const rogainingGrossPoints = projectRogainingScore(
+    validation?.rogainingGrossPoints
+  );
+  const rogainingOvertimePenalty = projectRogainingScore(
+    validation?.rogainingOvertimePenalty
+  );
+  const rogainingOvertimeSec = projectPublicTimeLossSec(
+    validation?.rogainingOvertimeSec
   );
   return {
     id: competitor.id,
@@ -291,6 +361,10 @@ export function toPublicCompetitorResult(
     ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
     ...(idealTimeSec === undefined ? {} : { idealTimeSec }),
     ...(mistakeFreeTimeSec === undefined ? {} : { mistakeFreeTimeSec }),
+    ...(rogainingPoints === undefined ? {} : { rogainingPoints }),
+    ...(rogainingGrossPoints === undefined ? {} : { rogainingGrossPoints }),
+    ...(rogainingOvertimePenalty === undefined ? {} : { rogainingOvertimePenalty }),
+    ...(rogainingOvertimeSec === undefined ? {} : { rogainingOvertimeSec }),
   };
 }
 
@@ -307,6 +381,18 @@ export function createPublicResultDocumentFromFirestore(
   );
   const idealTimeSec = projectPublicTimeLossSec(data.idealTimeSec);
   const mistakeFreeTimeSec = projectPublicTimeLossSec(data.mistakeFreeTimeSec);
+  const validation =
+    data.validation && typeof data.validation === 'object'
+      ? (data.validation as Record<string, unknown>)
+      : data;
+  const rogainingPoints = projectRogainingScore(validation.rogainingPoints);
+  const rogainingGrossPoints = projectRogainingScore(validation.rogainingGrossPoints);
+  const rogainingOvertimePenalty = projectRogainingScore(
+    validation.rogainingOvertimePenalty
+  );
+  const rogainingOvertimeSec = projectPublicTimeLossSec(
+    validation.rogainingOvertimeSec
+  );
   return {
     competitionId,
     competitorId,
@@ -330,6 +416,10 @@ export function createPublicResultDocumentFromFirestore(
       : { totalTimeLossSec: projectedTimeLossSec }),
     ...(idealTimeSec === undefined ? {} : { idealTimeSec }),
     ...(mistakeFreeTimeSec === undefined ? {} : { mistakeFreeTimeSec }),
+    ...(rogainingPoints === undefined ? {} : { rogainingPoints }),
+    ...(rogainingGrossPoints === undefined ? {} : { rogainingGrossPoints }),
+    ...(rogainingOvertimePenalty === undefined ? {} : { rogainingOvertimePenalty }),
+    ...(rogainingOvertimeSec === undefined ? {} : { rogainingOvertimeSec }),
   };
 }
 
@@ -342,6 +432,10 @@ export function parsePublicResultDocument(
       ? data.competitorId
       : documentId;
   if (!id || !isRunnerStatus(data.status)) return null;
+  const rogainingPoints = projectRogainingScore(data.rogainingPoints);
+  const rogainingGrossPoints = projectRogainingScore(data.rogainingGrossPoints);
+  const rogainingOvertimePenalty = projectRogainingScore(data.rogainingOvertimePenalty);
+  const rogainingOvertimeSec = projectPublicTimeLossSec(data.rogainingOvertimeSec);
 
   return {
     id,
@@ -372,6 +466,12 @@ export function parsePublicResultDocument(
             projectPublicTimeLossSec(data.mistakeFreeTimeSec) ?? null,
         }
       : {}),
+    ...(rogainingPoints === undefined ? {} : { rogainingPoints }),
+    ...(rogainingGrossPoints === undefined ? {} : { rogainingGrossPoints }),
+    ...(rogainingOvertimePenalty === undefined
+      ? {}
+      : { rogainingOvertimePenalty }),
+    ...(rogainingOvertimeSec === undefined ? {} : { rogainingOvertimeSec }),
   };
 }
 
@@ -385,6 +485,12 @@ export function toPublicResultCompetitor(
     mistakeFreeTimeSec,
     ...publicResult
   } = result;
+  const publicCourseSplits = projectPublicCourseSplits(courseSplits);
+  const hasRogainingScore =
+    result.rogainingPoints !== undefined ||
+    result.rogainingGrossPoints !== undefined ||
+    result.rogainingOvertimePenalty !== undefined ||
+    result.rogainingOvertimeSec !== undefined;
   return {
     ...publicResult,
     siNumber: 0,
@@ -398,8 +504,25 @@ export function toPublicResultCompetitor(
     readoutAt: null,
     cardPunches: [],
     rawReadout: null,
-    validation: null,
-    publicCourseSplits: projectPublicCourseSplits(courseSplits),
+    validation: hasRogainingScore
+      ? {
+          ok: result.status === 'OK',
+          matchedCourseId: null,
+          matchedCourseName: null,
+          missingControls: [],
+          extraControls: [],
+          splits: publicCourseSplits.map((split) => ({
+            ...split,
+            label: split.controlCode === 999 ? 'Mål' : `(${split.controlCode})`,
+            punchTimeSec: null,
+          })),
+          rogainingPoints: result.rogainingPoints,
+          rogainingGrossPoints: result.rogainingGrossPoints,
+          rogainingOvertimePenalty: result.rogainingOvertimePenalty,
+          rogainingOvertimeSec: result.rogainingOvertimeSec,
+        }
+      : null,
+    publicCourseSplits,
     ...(totalTimeLossSec === undefined
       ? {}
       : { publicTotalTimeLossSec: totalTimeLossSec }),
@@ -425,6 +548,12 @@ export function projectPublicResultAnalysis(
     );
     if (splits.length > 0) {
       competitor.validation = {
+        ...(competitor.validation ?? {
+          rogainingPoints: undefined,
+          rogainingGrossPoints: undefined,
+          rogainingOvertimePenalty: undefined,
+          rogainingOvertimeSec: undefined,
+        }),
         ok: competitor.status === 'OK',
         matchedCourseId: splits
           .map((split) => `${split.order}:${split.controlCode}`)

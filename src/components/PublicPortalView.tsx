@@ -986,6 +986,8 @@ export function PublicPortalView({
                     courses={raceData.courses}
                     competitors={filteredCompetitors}
                     competitionDate={raceData.competition.date}
+                    competitionFormat={raceData.competition.format}
+                    rogainingMaxTimeSec={raceData.competition.rogainingMaxTimeSec}
                     radioControls={raceData.radioControls}
                     selectedClassId={selectedClassId}
                     detailedView={detailedResultsView}
@@ -1045,7 +1047,9 @@ export function PublicPortalView({
                             {clubRunners.map((r) => {
                               const cls = raceData.classes.find((c) => c.id === r.classId);
                               const isExpanded = inspectedRunner?.id === r.id;
-                              const isRogaining = cls?.classFormat === 'ROGAINING';
+                              const isRogaining =
+                                raceData.competition.format === 'ROGAINING' ||
+                                cls?.classFormat === 'ROGAINING';
                               return (
                                 <div key={r.id}>
                                   <button
@@ -1070,6 +1074,12 @@ export function PublicPortalView({
                                         r.validation?.rogainingPoints !== undefined && (
                                           <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                                             {r.validation.rogainingPoints} p
+                                          </span>
+                                        )}
+                                      {isRogaining &&
+                                        (r.validation?.rogainingOvertimePenalty ?? 0) > 0 && (
+                                          <span className="text-red-600 dark:text-red-400">
+                                            −{r.validation?.rogainingOvertimePenalty} p
                                           </span>
                                         )}
                                       <span className="font-semibold">
@@ -1105,6 +1115,8 @@ export function PublicPortalView({
                                         classCompetitors={effectiveCompetitors.filter(
                                           (c) => c.classId === r.classId
                                         )}
+                                        competitionFormat={raceData.competition.format}
+                                        rogainingMaxTimeSec={raceData.competition.rogainingMaxTimeSec}
                                         showSiNumber={false}
                                         onClose={() => setInspectedRunner(null)}
                                       />

@@ -42,6 +42,13 @@ export type ResultVerification =
 export type EventLifecycleStatus = 'LIVE' | 'UPCOMING' | 'COMPLETED';
 
 export type ClassCompetitionFormat = 'STANDARD' | 'FORKED' | 'ROGAINING';
+export type CompetitionFormat = 'ORIENTEERING' | 'ROGAINING';
+
+export interface ControlDefinition {
+  code: number;
+  points: number;
+  mandatory?: boolean;
+}
 
 export interface SeriesScoringConfig {
   model: 'PLACEMENT' | 'PARTICIPATION';
@@ -81,6 +88,9 @@ export interface CompetitionMeta {
   arenaInfo?: string;
   seriesName?: string;
   rocUnitId?: string;
+  format?: CompetitionFormat;
+  rogainingMaxTimeSec?: number;
+  rogainingPenaltyPerMin?: number;
 }
 
 export interface CompetitionSummary {
@@ -106,6 +116,7 @@ export interface Course {
   lengthMeters: number;
   climbMeters: number;
   controls: number[]; // Ordered list of control codes, e.g. [31, 38, 42, 55, 61, 100]
+  controlDefinitions?: ControlDefinition[];
 }
 
 export interface CompClass {
@@ -530,6 +541,10 @@ export interface PublicCompetitorResult {
   totalTimeLossSec?: number | null;
   idealTimeSec?: number | null;
   mistakeFreeTimeSec?: number | null;
+  rogainingPoints?: number | null;
+  rogainingGrossPoints?: number | null;
+  rogainingOvertimePenalty?: number | null;
+  rogainingOvertimeSec?: number | null;
 }
 
 export interface PublicCompetitionMetadata {
@@ -612,6 +627,9 @@ export interface CloudEventExportItem {
     date: string;
     zeroTimeStr: string;
     zeroTimeSec: number;
+    format?: CompetitionFormat;
+    rogainingMaxTimeSec?: number;
+    rogainingPenaltyPerMin?: number;
     arenaInfo: string;
     seriesName: string;
     rocUnitId?: string;

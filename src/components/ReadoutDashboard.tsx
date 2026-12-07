@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type {
   CompClass,
+  CompetitionMeta,
   Competitor,
   Course,
   EmergencySettings,
@@ -58,6 +59,10 @@ import { UsbStationBar, UsbStationErrorBanner } from './UsbStationBar';
 interface ReadoutDashboardProps {
   courses: Course[];
   classes: CompClass[];
+  competition: Pick<
+    CompetitionMeta,
+    'format' | 'rogainingMaxTimeSec' | 'rogainingPenaltyPerMin'
+  >;
   emergency: EmergencySettings;
   zeroTimeSec: number;
   stations: SIStation[];
@@ -125,6 +130,7 @@ interface ReadoutDashboardProps {
 export function ReadoutDashboard({
   courses,
   classes,
+  competition,
   emergency,
   zeroTimeSec,
   stations,
@@ -341,10 +347,12 @@ export function ReadoutDashboard({
       effectiveStartSec,
       effectiveFinishSec,
       selectedReadout.readout.punches,
-      emergency
+      emergency,
+      competition
     );
   }, [
     classes,
+    competition,
     competitors,
     courses,
     emergency,
@@ -401,7 +409,8 @@ export function ReadoutDashboard({
           classes,
           courses,
           zeroTimeSec,
-          emergency
+          emergency,
+          competition
         ),
       } as const;
     } catch (error) {
@@ -1934,6 +1943,8 @@ export function ReadoutDashboard({
                       ) ?? null
                     }
                     classCompetitors={competitors.filter((c) => c.classId === modalRunner.classId)}
+                    competitionFormat={competition.format}
+                    rogainingMaxTimeSec={competition.rogainingMaxTimeSec}
                     onClose={() => setModalRunner(null)}
                   />
                 </div>

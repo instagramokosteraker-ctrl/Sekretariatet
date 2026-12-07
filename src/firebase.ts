@@ -65,10 +65,12 @@ import type {
   ClubAdminTier,
   ClubSettings,
   CompClass,
+  CompetitionFormat,
   CompetitionMeta,
   CompetitionSummary,
   Competitor,
   Course,
+  ControlDefinition,
   EmergencySettings,
   EventLifecycleStatus,
   FullCardReadoutPayload,
@@ -262,6 +264,35 @@ function decodeNullableSec(val: unknown): number | null {
   const num = Number(val);
   if (!Number.isFinite(num) || num < 0) return null;
   return Math.min(86400, Math.round(num));
+}
+
+function decodeControlDefinitions(value: unknown): ControlDefinition[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== 'object') return [];
+    const definition = candidate as Record<string, unknown>;
+    const code = Number(definition.code);
+    const points = Number(definition.points);
+    if (
+      !Number.isInteger(code) ||
+      code < 1 ||
+      code > 999 ||
+      !Number.isInteger(points) ||
+      points < 0 ||
+      points > 10000
+    ) {
+      return [];
+    }
+    return [{
+      code,
+      points,
+      mandatory: definition.mandatory === true,
+    }];
+  });
+}
+
+function decodeCompetitionFormat(value: unknown): CompetitionFormat {
+  return value === 'ROGAINING' ? 'ROGAINING' : 'ORIENTEERING';
 }
 
 export enum OperationType {
@@ -1859,6 +1890,9 @@ export async function updateCompetitionMetadataInFirestore(
     arenaInfo?: string;
     seriesName?: string;
     rocUnitId?: string;
+    format?: CompetitionFormat;
+    rogainingMaxTimeSec?: number;
+    rogainingPenaltyPerMin?: number;
   }
 ): Promise<void> {
   const statusOnlyUpdate =
@@ -1901,6 +1935,18 @@ export async function updateCompetitionMetadataInFirestore(
   }
   if ('arenaInfo' in patch) mutable.arenaInfo = (patch.arenaInfo || '').trim().slice(0, 500);
   if ('seriesName' in patch) mutable.seriesName = (patch.seriesName || '').trim().slice(0, 80);
+  if ('format' in patch) mutable.format = decodeCompetitionFormat(patch.format);
+  if ('rogainingMaxTimeSec' in patch) {
+    mutable.rogainingMaxTimeSec = clampInt(patch.rogainingMaxTimeSec, 60, 86400, 10800);
+  }
+  if ('rogainingPenaltyPerMin' in patch) {
+    mutable.rogainingPenaltyPerMin = clampInt(
+      patch.rogainingPenaltyPerMin,
+      0,
+      10000,
+      1
+    );
+  }
   if ('rocUnitId' in patch) {
     if (typeof patch.rocUnitId !== 'string' || patch.rocUnitId.length > 128) {
       throw new Error('ROC Passnings-ID får vara högst 128 tecken.');
@@ -2304,6 +2350,13 @@ export async function syncFullSeasonToFirestore(
         ? ev.competition.zeroTimeStr
         : '10:00:00',
       zeroTimeSec: clampInt(ev.competition.zeroTimeSec, 0, 86400, 36000),
+      format: decodeCompetitionFormat(ev.competition.format),
+      ...(ev.competition.rogainingMaxTimeSec !== undefined
+        ? { rogainingMaxTimeSec: clampInt(ev.competition.rogainingMaxTimeSec, 60, 86400, 10800) }
+        : {}),
+      ...(ev.competition.rogainingPenaltyPerMin !== undefined
+        ? { rogainingPenaltyPerMin: clampInt(ev.competition.rogainingPenaltyPerMin, 0, 10000, 1) }
+        : {}),
       statusOverride: Boolean(ev.competition.statusOverride),
       arenaInfo: (ev.competition.arenaInfo || '').trim().slice(0, 500),
       seriesName: (ev.competition.seriesName || '').trim().slice(0, 80),
@@ -2701,6 +2754,7 @@ export async function loadFullSeasonFromFirestore(options?: {
           lengthMeters: number;
           climbMeters: number;
           controls: number[];
+          controlDefinitions?: ControlDefinition[];
         };
         courses.push({
           id: cd.courseId || d.id,
@@ -2708,6 +2762,7 @@ export async function loadFullSeasonFromFirestore(options?: {
           lengthMeters: Number(cd.lengthMeters || 0),
           climbMeters: Number(cd.climbMeters || 0),
           controls: Array.isArray(cd.controls) ? cd.controls.map(Number) : [],
+          controlDefinitions: decodeControlDefinitions(cd.controlDefinitions),
         });
       }
     } catch (err) {
@@ -2799,6 +2854,15 @@ export async function loadFullSeasonFromFirestore(options?: {
             classes,
             courses,
             competitionZeroTimeSec: Number(compDocData.zeroTimeSec ?? 36000),
+            competition: {
+              format: decodeCompetitionFormat(compDocData.format),
+              ...(Number.isFinite(Number(compDocData.rogainingMaxTimeSec))
+                ? { rogainingMaxTimeSec: clampInt(compDocData.rogainingMaxTimeSec, 60, 86400, 10800) }
+                : {}),
+              ...(Number.isFinite(Number(compDocData.rogainingPenaltyPerMin))
+                ? { rogainingPenaltyPerMin: clampInt(compDocData.rogainingPenaltyPerMin, 0, 10000, 1) }
+                : {}),
+            },
             emergency,
           })
         );
@@ -2925,6 +2989,13 @@ export async function loadFullSeasonFromFirestore(options?: {
         date: String(compDocData.date || getStockholmTodayIso()),
         zeroTimeStr: String(compDocData.zeroTimeStr || '10:00:00'),
         zeroTimeSec: Number(compDocData.zeroTimeSec ?? 36000),
+        format: decodeCompetitionFormat(compDocData.format),
+        ...(Number.isFinite(Number(compDocData.rogainingMaxTimeSec))
+          ? { rogainingMaxTimeSec: clampInt(compDocData.rogainingMaxTimeSec, 60, 86400, 10800) }
+          : {}),
+        ...(Number.isFinite(Number(compDocData.rogainingPenaltyPerMin))
+          ? { rogainingPenaltyPerMin: clampInt(compDocData.rogainingPenaltyPerMin, 0, 10000, 1) }
+          : {}),
         arenaInfo: String(compDocData.arenaInfo || ''),
         seriesName: String(compDocData.seriesName || ''),
         ...(typeof compDocData.rocUnitId === 'string'
@@ -3155,6 +3226,13 @@ export async function publishPublicCompetitionMetadataToFirestore(
       zeroTimeSec: competition.zeroTimeSec,
       arenaInfo: competition.arenaInfo,
       seriesName: competition.seriesName,
+      format: competition.format ?? 'ORIENTEERING',
+      ...(competition.rogainingMaxTimeSec !== undefined
+        ? { rogainingMaxTimeSec: competition.rogainingMaxTimeSec }
+        : {}),
+      ...(competition.rogainingPenaltyPerMin !== undefined
+        ? { rogainingPenaltyPerMin: competition.rogainingPenaltyPerMin }
+        : {}),
     },
     radioControls,
     emergency: {
@@ -3224,6 +3302,13 @@ export function subscribePublicCompetitionMetadataFromFirestore(
             ? competitionData.zeroTimeStr
             : '18:00:00',
         zeroTimeSec: clampInt(competitionData.zeroTimeSec, 0, 86400, 64800),
+        format: decodeCompetitionFormat(competitionData.format),
+        ...(Number.isFinite(Number(competitionData.rogainingMaxTimeSec))
+          ? { rogainingMaxTimeSec: clampInt(competitionData.rogainingMaxTimeSec, 60, 86400, 10800) }
+          : {}),
+        ...(Number.isFinite(Number(competitionData.rogainingPenaltyPerMin))
+          ? { rogainingPenaltyPerMin: clampInt(competitionData.rogainingPenaltyPerMin, 0, 10000, 1) }
+          : {}),
         arenaInfo:
           typeof competitionData.arenaInfo === 'string'
             ? competitionData.arenaInfo
@@ -3322,6 +3407,7 @@ export async function seedPublicResultProjectionsFromFirestore(
       lengthMeters: Number(data.lengthMeters || 0),
       climbMeters: Number(data.climbMeters || 0),
       controls: Array.isArray(data.controls) ? data.controls.map(Number) : [],
+      controlDefinitions: decodeControlDefinitions(data.controlDefinitions),
     };
   });
   const classes: CompClass[] = classSnapshot.docs.map((classDoc) => {
@@ -3353,6 +3439,15 @@ export async function seedPublicResultProjectionsFromFirestore(
     classes,
     courses,
     competitionZeroTimeSec: Number(competitionData.zeroTimeSec ?? 36000),
+    competition: {
+      format: decodeCompetitionFormat(competitionData.format),
+      ...(Number.isFinite(Number(competitionData.rogainingMaxTimeSec))
+        ? { rogainingMaxTimeSec: clampInt(competitionData.rogainingMaxTimeSec, 60, 86400, 10800) }
+        : {}),
+      ...(Number.isFinite(Number(competitionData.rogainingPenaltyPerMin))
+        ? { rogainingPenaltyPerMin: clampInt(competitionData.rogainingPenaltyPerMin, 0, 10000, 1) }
+        : {}),
+    },
     emergency: {
       brokenControls: Array.isArray(competitionData.brokenControls)
         ? competitionData.brokenControls.map(Number)
@@ -3437,18 +3532,17 @@ export async function seedPublicResultProjectionsFromFirestore(
   const missingResults = competitorSnapshot.docs.filter((competitorDoc) => {
     const existing = existingPublicResults.get(competitorDoc.id);
     const competitorData = competitorDoc.data();
+    const mappedCompetitor = mapFirestoreCompetitor(
+      competitorDoc.id,
+      competitorData,
+      competitorContext
+    );
     const expected = createPublicResultDocumentFromFirestore(
       competitionPath,
       competitorDoc.id,
-      competitorData,
+      { ...competitorData, validation: mappedCompetitor.validation },
       buildRadioSplits(competitorDoc.id, competitorData),
-      projectPublicCourseSplits(
-        mapFirestoreCompetitor(
-          competitorDoc.id,
-          competitorData,
-          competitorContext
-        ).validation?.splits
-      )
+      projectPublicCourseSplits(mappedCompetitor.validation?.splits)
     );
     return !projectionMatches(existing, expected);
   });
@@ -3488,18 +3582,17 @@ export async function seedPublicResultProjectionsFromFirestore(
             existingRadioSplits && existingRadioSplits.length > 0
               ? existingRadioSplits
               : buildRadioSplits(competitorId, rawCompetitor);
+          const mappedCompetitor = mapFirestoreCompetitor(
+            competitorId,
+            rawCompetitor,
+            competitorContext
+          );
           const expected = createPublicResultDocumentFromFirestore(
             competitionPath,
             competitorId,
-            rawCompetitor,
+            { ...rawCompetitor, validation: mappedCompetitor.validation },
             currentRadioSplits,
-            projectPublicCourseSplits(
-              mapFirestoreCompetitor(
-                competitorId,
-                rawCompetitor,
-                competitorContext
-              ).validation?.splits
-            )
+            projectPublicCourseSplits(mappedCompetitor.validation?.splits)
           );
           if (
             projectionMatches(
@@ -3728,6 +3821,7 @@ export async function saveCompetitionImportToFirestore(params: {
       lengthMeters: clampInt(course.lengthMeters, 0, 200000, 0),
       climbMeters: clampInt(course.climbMeters, 0, 20000, 0),
       controls: (course.controls || []).slice(0, 128).map((code) => clampInt(code, 1, 999, 31)),
+      controlDefinitions: decodeControlDefinitions(course.controlDefinitions) ?? [],
     };
     await addOperation('courses', id, mutable, {
       courseId: id,
@@ -4569,6 +4663,7 @@ export async function saveCourseToFirestore(
     lengthMeters: clampInt(payload.lengthMeters, 0, 200000, 0),
     climbMeters: clampInt(payload.climbMeters, 0, 20000, 0),
     controls: (payload.controls || []).slice(0, 128).map((code) => clampInt(code, 1, 999, 31)),
+    controlDefinitions: decodeControlDefinitions(payload.controlDefinitions) ?? [],
   };
   if (!mutable.name || mutable.controls.length === 0) {
     throw new Error('Banan måste ha ett namn och minst en kontroll.');
@@ -4639,6 +4734,7 @@ export function subscribeCoursesFromFirestore(
             lengthMeters: Number(data.lengthMeters ?? 0),
             climbMeters: Number(data.climbMeters ?? 0),
             controls: Array.isArray(data.controls) ? data.controls.map(Number) : [],
+            controlDefinitions: decodeControlDefinitions(data.controlDefinitions),
           };
         })
       );
@@ -6204,7 +6300,8 @@ export async function recalculateCompetitionFromFirestore(
       effectiveStart,
       effectiveFinish,
       sourcePunches,
-      emergency
+      emergency,
+      event.competition
     );
     runner.cardPunches = applyEmergencyTimeOffsets(
       sourcePunches,
@@ -6250,6 +6347,7 @@ export async function recalculateCompetitionFromFirestore(
           startTimeSec: runner.startTimeSec,
           finishTimeSec: runner.finishTimeSec,
           runningTimeSec: runner.runningTimeSec,
+          validation,
         },
         undefined,
         projectPublicCourseSplits(validation.splits)
@@ -6293,6 +6391,7 @@ export async function recalculateCompetitionFromFirestore(
         runningTimeSec: runner.runningTimeSec,
         idealTimeSec: validation?.idealTimeSec,
         mistakeFreeTimeSec: validation?.mistakeFreeTimeSec,
+        validation,
       },
       undefined,
       projectPublicCourseSplits(validation?.splits),
@@ -6676,7 +6775,8 @@ export async function submitReadoutToFirestore(
         cardStartTimeSec ?? event.competition.zeroTimeSec,
         cardFinishTimeSec ?? nowSec,
         punches,
-        event.emergency ?? { brokenControls: event.brokenControls, controlTimeOffsets: {} }
+        event.emergency ?? { brokenControls: event.brokenControls, controlTimeOffsets: {} },
+        event.competition
       );
       if (!classCheck.ok) selectedClass = openAutoClass;
     }
@@ -6734,7 +6834,8 @@ export async function submitReadoutToFirestore(
         effectiveStart,
         effectiveFinish,
         punches,
-        event.emergency ?? { brokenControls: event.brokenControls, controlTimeOffsets: {} }
+        event.emergency ?? { brokenControls: event.brokenControls, controlTimeOffsets: {} },
+        event.competition
       )
     : null;
   const updatedCompetitor: Competitor | null =
@@ -7294,7 +7395,16 @@ export async function saveDirectCompetitionEntryToFirestore(params: {
           effectiveStart,
           finishTimeSec,
           rawPunches,
-          params.emergency
+          params.emergency,
+          {
+            format: decodeCompetitionFormat(competitionData.format),
+            ...(Number.isFinite(Number(competitionData.rogainingMaxTimeSec))
+              ? { rogainingMaxTimeSec: clampInt(competitionData.rogainingMaxTimeSec, 60, 86400, 10800) }
+              : {}),
+            ...(Number.isFinite(Number(competitionData.rogainingPenaltyPerMin))
+              ? { rogainingPenaltyPerMin: clampInt(competitionData.rogainingPenaltyPerMin, 0, 10000, 1) }
+              : {}),
+          }
         )
       : null;
   const cardPunches = hasPendingReadout
@@ -7797,6 +7907,13 @@ export async function loadPublicRaceFromFirestore(
         ? competitionData.zeroTimeStr
         : '18:00:00',
     zeroTimeSec: clampInt(competitionData.zeroTimeSec, 0, 86400, 64800),
+    format: decodeCompetitionFormat(competitionData.format),
+    ...(Number.isFinite(Number(competitionData.rogainingMaxTimeSec))
+      ? { rogainingMaxTimeSec: clampInt(competitionData.rogainingMaxTimeSec, 60, 86400, 10800) }
+      : {}),
+    ...(Number.isFinite(Number(competitionData.rogainingPenaltyPerMin))
+      ? { rogainingPenaltyPerMin: clampInt(competitionData.rogainingPenaltyPerMin, 0, 10000, 1) }
+      : {}),
     arenaInfo:
       typeof competitionData.arenaInfo === 'string'
         ? competitionData.arenaInfo
@@ -7814,6 +7931,7 @@ export async function loadPublicRaceFromFirestore(
       lengthMeters: Number(data.lengthMeters || 0),
       climbMeters: Number(data.climbMeters || 0),
       controls: Array.isArray(data.controls) ? data.controls.map(Number) : [],
+      controlDefinitions: decodeControlDefinitions(data.controlDefinitions),
     };
   });
   const classes: CompClass[] = classSnapshot.docs.map((classDoc) => {
@@ -8190,6 +8308,13 @@ export function subscribeCompetitionMetadataFromFirestore(
             ? data.zeroTimeStr
             : '18:00:00',
         zeroTimeSec: clampInt(data.zeroTimeSec, 0, 86400, 64800),
+        format: decodeCompetitionFormat(data.format),
+        ...(Number.isFinite(Number(data.rogainingMaxTimeSec))
+          ? { rogainingMaxTimeSec: clampInt(data.rogainingMaxTimeSec, 60, 86400, 10800) }
+          : {}),
+        ...(Number.isFinite(Number(data.rogainingPenaltyPerMin))
+          ? { rogainingPenaltyPerMin: clampInt(data.rogainingPenaltyPerMin, 0, 10000, 1) }
+          : {}),
         arenaInfo: typeof data.arenaInfo === 'string' ? data.arenaInfo : '',
         seriesName: typeof data.seriesName === 'string' ? data.seriesName : '',
         ...(typeof data.rocUnitId === 'string'
@@ -8477,6 +8602,7 @@ export async function createCompetitionInFirestore(
           lengthMeters: clampInt(crs.lengthMeters, 0, 200000, 3000),
           climbMeters: clampInt(crs.climbMeters, 0, 20000, 0),
           controls: (crs.controls || []).slice(0, 128).map((c) => clampInt(c, 1, 999, 31)),
+          controlDefinitions: decodeControlDefinitions(crs.controlDefinitions) ?? [],
           ownerUid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),

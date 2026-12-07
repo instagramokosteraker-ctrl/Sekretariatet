@@ -233,6 +233,39 @@ describe('public result projection', () => {
     expect(adapted.publicCourseSplits).toEqual([]);
   });
 
+  it('projects Rogaining score and penalty into public results', () => {
+    const rogainer = {
+      ...competitor,
+      status: 'OK' as const,
+      runningTimeSec: 10860,
+      finishTimeSec: 46865,
+      validation: {
+        ...competitor.validation!,
+        rogainingPoints: 99,
+        rogainingGrossPoints: 120,
+        rogainingOvertimePenalty: 21,
+        rogainingOvertimeSec: 1260,
+      },
+    };
+    const parsed = parsePublicResultDocument(
+      'runner-1',
+      createPublicResultDocument('event-1', rogainer)
+    );
+
+    expect(parsed).toMatchObject({
+      rogainingPoints: 99,
+      rogainingGrossPoints: 120,
+      rogainingOvertimePenalty: 21,
+      rogainingOvertimeSec: 1260,
+    });
+    expect(toPublicResultCompetitor(parsed!).validation).toMatchObject({
+      rogainingPoints: 99,
+      rogainingGrossPoints: 120,
+      rogainingOvertimePenalty: 21,
+      rogainingOvertimeSec: 1260,
+    });
+  });
+
   it('preserves API splits when older Firestore projections omit the split field', () => {
     const loadedResult = toPublicCompetitorResult({
       ...competitor,

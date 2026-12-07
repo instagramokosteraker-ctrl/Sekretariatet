@@ -1,11 +1,14 @@
 import type {
   CardPunch,
   CompClass,
+  CompetitionMeta,
   Course,
+  ControlDefinition,
   EmergencySettings,
   ReadoutValidation,
   SplitLegResult,
 } from '../types/sportident';
+import { calculateRogainingScore } from './rogainingScoring';
 
 export function applyEmergencyTimeOffsets(
   punches: CardPunch[],
@@ -118,10 +121,25 @@ function getRogainingControlPoints(code: number): number {
   return Math.max(10, Math.floor(code / 10) * 10);
 }
 
+function getControlDefinition(
+  code: number,
+  courses: Course[]
+): ControlDefinition | undefined {
+  return courses
+    .flatMap((course) => course.controlDefinitions ?? [])
+    .find((definition) => definition.code === code);
+}
+
 function evaluateRogainingReadout(
-  compClass: CompClass,
+  compClass: CompClass | undefined,
   assignedCourse: Course | null,
   courses: Course[],
+  competition:
+    | Pick<
+        CompetitionMeta,
+        'format' | 'rogainingMaxTimeSec' | 'rogainingPenaltyPerMin'
+      >
+    | undefined,
   effectiveStartSec: number,
   finishTimeSec: number | null,
   rawPunches: CardPunch[],
@@ -150,7 +168,9 @@ function evaluateRogainingReadout(
     }
 
     visitedCodes.add(p.code);
-    const pts = getRogainingControlPoints(p.code);
+    const pts =
+      getControlDefinition(p.code, courses)?.points ??
+      getRogainingControlPoints(p.code);
     grossPoints += pts;
     const cum = p.timeSec >= effectiveStartSec ? p.timeSec - effectiveStartSec : null;
     const leg = p.timeSec >= prevPunchSec ? p.timeSec - prevPunchSec : null;
@@ -184,11 +204,20 @@ function evaluateRogainingReadout(
     finishTimeSec !== null && finishTimeSec >= effectiveStartSec
       ? finishTimeSec - effectiveStartSec
       : 0;
-  const maxTimeSec = compClass.rogainingMaxTimeSec ?? 2700;
-  const penaltyPerMin = compClass.rogainingPenaltyPerMin ?? 10;
-  const overtimeSec = maxTimeSec > 0 && runSec > maxTimeSec ? runSec - maxTimeSec : 0;
-  const overtimeMin = overtimeSec > 0 ? Math.ceil(overtimeSec / 60) : 0;
-  const penalty = overtimeMin * penaltyPerMin;
+  const maxTimeSec =
+    competition?.format === 'ROGAINING'
+      ? competition.rogainingMaxTimeSec ?? 180 * 60
+      : compClass?.rogainingMaxTimeSec ?? 2700;
+  const penaltyPerMin =
+    competition?.format === 'ROGAINING'
+      ? competition.rogainingPenaltyPerMin ?? 1
+      : compClass?.rogainingPenaltyPerMin ?? 10;
+  const score = calculateRogainingScore(
+    grossPoints,
+    runSec,
+    maxTimeSec,
+    penaltyPerMin
+  );
 
   return {
     ok: finishTimeSec !== null,
@@ -197,10 +226,10 @@ function evaluateRogainingReadout(
     missingControls: [],
     extraControls,
     splits,
-    rogainingPoints: Math.max(0, grossPoints - penalty),
-    rogainingGrossPoints: grossPoints,
-    rogainingOvertimePenalty: penalty,
-    rogainingOvertimeSec: overtimeSec,
+    rogainingPoints: score.points,
+    rogainingGrossPoints: score.grossPoints,
+    rogainingOvertimePenalty: score.penaltyPoints,
+    rogainingOvertimeSec: score.overtimeSec,
   };
 }
 
@@ -210,22 +239,30 @@ export function validateCompetitorReadout(
   effectiveStartSec: number,
   finishTimeSec: number | null,
   punches: CardPunch[],
-  emergency: EmergencySettings
+  emergency: EmergencySettings,
+  competition?: Pick<
+    CompetitionMeta,
+    'format' | 'rogainingMaxTimeSec' | 'rogainingPenaltyPerMin'
+  >
 ): ReadoutValidation {
-  const assignedCourse =
-    courses.find((c) => c.id === compClass?.courseId) ?? courses[0] ?? null;
-
-  if (compClass?.classFormat === 'ROGAINING') {
+  if (competition?.format === 'ROGAINING' || compClass?.classFormat === 'ROGAINING') {
+    const assignedCourse = compClass?.courseId
+      ? courses.find((course) => course.id === compClass.courseId) ?? null
+      : null;
     return evaluateRogainingReadout(
       compClass,
       assignedCourse,
       courses,
+      competition,
       effectiveStartSec,
       finishTimeSec,
       punches,
       emergency
     );
   }
+
+  const assignedCourse =
+    courses.find((c) => c.id === compClass?.courseId) ?? courses[0] ?? null;
 
   if (compClass?.classFormat === 'FORKED') {
     const forkPool =

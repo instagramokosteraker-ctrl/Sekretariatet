@@ -827,6 +827,7 @@ export default function App() {
     date: getStockholmTodayIso(),
     zeroTimeStr: '18:00:00',
     zeroTimeSec: 18 * 3600,
+    format: 'ORIENTEERING',
   });
   const lifecycleInputs = useMemo(
     () => [competition, ...competitionsList],
@@ -875,6 +876,7 @@ export default function App() {
         classes,
         courses,
         competitionZeroTimeSec: competition.zeroTimeSec,
+        competition,
         emergency,
       },
       (firestoreCompetitors) => {
@@ -4524,6 +4526,7 @@ export default function App() {
                 <ReadoutDashboard
                   courses={courses}
                   classes={classes}
+                  competition={competition}
                   emergency={emergency}
                   zeroTimeSec={competition.zeroTimeSec}
                   stations={stations}
@@ -5149,6 +5152,10 @@ export default function App() {
                         lengthMeters: payload.lengthMeters ?? prevCourse?.lengthMeters ?? 0,
                         climbMeters: payload.climbMeters ?? prevCourse?.climbMeters ?? 0,
                         controls: payload.controls ?? prevCourse?.controls ?? [],
+                        controlDefinitions:
+                          payload.controlDefinitions ??
+                          prevCourse?.controlDefinitions ??
+                          [],
                       };
                     }
                     setCourses((current) =>

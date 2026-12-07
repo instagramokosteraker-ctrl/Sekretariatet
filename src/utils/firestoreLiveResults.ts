@@ -3,6 +3,7 @@ import type {
   CardPunch,
   CompClass,
   Competitor,
+  CompetitionMeta,
   Course,
   EmergencySettings,
   RadioSplit,
@@ -16,6 +17,10 @@ export interface FirestoreCompetitorContext {
   classes: CompClass[];
   courses: Course[];
   competitionZeroTimeSec: number;
+  competition?: Pick<
+    CompetitionMeta,
+    'format' | 'rogainingMaxTimeSec' | 'rogainingPenaltyPerMin'
+  >;
   emergency: EmergencySettings;
 }
 
@@ -58,7 +63,8 @@ export function mapFirestoreCompetitor(
           startSec ?? allocatedStartSec ?? context.competitionZeroTimeSec,
           effectiveFinish,
           punches,
-          context.emergency
+          context.emergency,
+          context.competition
         )
       : null;
 

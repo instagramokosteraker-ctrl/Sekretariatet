@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownUp, ChevronDown, ChevronUp, Zap } from 'lucide-react';
 import type {
   CompClass,
+  CompetitionFormat,
   Course,
   SIStation,
   SplitLegResult,
@@ -19,6 +20,7 @@ import {
 } from '../utils/resultSorting';
 import { getLivePassageProgress } from '../utils/livePassage';
 import { updatePublicResultEventSnapshots } from '../utils/publicResultEventUpdates';
+import { sortRogainingResults } from '../utils/rogainingScoring';
 import { RunnerStatusIndicator } from './StatusLabels';
 import { RunnerSplitCardModal } from './RunnerSplitCardModal';
 
@@ -163,6 +165,8 @@ interface SplitsAnalysisTableProps {
   classFilterOptions?: CompClass[];
   courses: Course[];
   competitionDate?: string;
+  competitionFormat?: CompetitionFormat;
+  rogainingMaxTimeSec?: number;
   competitors: CompetitorWithEffectiveStatus[];
   selectedClassId: string;
   onSelectClassId: (id: string) => void;
@@ -185,6 +189,8 @@ export function SplitsAnalysisTable({
   classFilterOptions = classes,
   courses,
   competitionDate,
+  competitionFormat,
+  rogainingMaxTimeSec,
   competitors,
   selectedClassId,
   onSelectClassId,
@@ -373,7 +379,8 @@ export function SplitsAnalysisTable({
             Inga löpare matchar valt klass- och klubbfilter.
           </div>
         ) : visibleClasses.map((cls) => {
-          const isRogaining = cls.classFormat === 'ROGAINING';
+          const isRogaining =
+            competitionFormat === 'ROGAINING' || cls.classFormat === 'ROGAINING';
           const isForked = cls.classFormat === 'FORKED';
           const course = courses.find((c) => c.id === cls.courseId) ?? null;
           const listedForkCourses = courses.filter((item) =>
@@ -413,21 +420,22 @@ export function SplitsAnalysisTable({
               (orderB < 0 ? Number.MAX_SAFE_INTEGER : orderB);
           }));
 
-          const officialTimed = inClass
-            .filter((c) => c.effectiveStatus === 'OK')
-            .sort((a, b) => {
-              if (isRogaining) {
-                const pa = a.validation?.rogainingPoints ?? 0;
-                const pb = b.validation?.rogainingPoints ?? 0;
-                if (pb !== pa) return pb - pa;
-              }
-              return (a.runningTimeSec ?? 999999) - (b.runningTimeSec ?? 999999);
-            });
+          const officialFinishers = inClass.filter(
+            (competitor) => competitor.effectiveStatus === 'OK'
+          );
+          const officialTimed = isRogaining
+            ? sortRogainingResults(
+                officialFinishers,
+                (competitor) => competitor.validation?.rogainingPoints,
+                (competitor) => competitor.runningTimeSec
+              )
+            : officialFinishers.sort(
+                (a, b) => (a.runningTimeSec ?? 999999) - (b.runningTimeSec ?? 999999)
+              );
 
           const leaderSec =
             officialTimed.find((runner) => runner.runningTimeSec !== null)
               ?.runningTimeSec ?? null;
-          const leaderPts = officialTimed[0]?.validation?.rogainingPoints ?? null;
           const idealSec =
             !isRogaining && !isForked
               ? officialTimed.find((r) => r.validation?.idealTimeSec)?.validation
@@ -592,7 +600,7 @@ export function SplitsAnalysisTable({
                   </h3>
                   {isRogaining ? (
                     <span className="text-xs text-slate-500 dark:text-slate-400">
-                      Poäng-OL · Max {Math.round((cls.rogainingMaxTimeSec ?? 2700) / 60)} min
+                      Rogaining · Max {Math.round((rogainingMaxTimeSec ?? cls.rogainingMaxTimeSec ?? (competitionFormat === 'ROGAINING' ? 10800 : 2700)) / 60)} min
                     </span>
                   ) : isForked ? (
                     <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -665,24 +673,23 @@ export function SplitsAnalysisTable({
                             : 'w-[5.25rem] sm:w-[6.5rem]'
                         }
                       />
-                      {detailedView && (
+                      {detailedView && !isRogaining && <col className="w-0 sm:w-24" />}
+                      {isRogaining ? (
                         <>
-                          <col className="w-0 sm:w-24" />
-                          {isRogaining ? (
-                            <>
-                              <col className="w-0 sm:w-20" />
-                              <col className="w-0 md:w-24" />
-                              <col className="w-20" />
-                            </>
-                          ) : (
-                            <col className="w-24" />
-                          )}
+                          <col className="w-0 sm:w-20" />
+                          <col className="w-0 md:w-24" />
+                          <col className="w-0 sm:w-20" />
+                          <col className="w-20" />
                         </>
-                      )}
+                      ) : detailedView ? (
+                        <col className="w-24" />
+                      ) : null}
                     </colgroup>
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        <th className="py-1.5 px-1 w-8 text-center">Plac</th>
+                        <th className="py-1.5 px-1 w-8 text-center">
+                          {isRogaining ? 'Rank' : 'Plac'}
+                        </th>
                         <th className="py-1.5 px-2">
                           Namn / Klubb
                         </th>
@@ -787,17 +794,18 @@ export function SplitsAnalysisTable({
                             <ArrowDownUp className="w-2.5 h-2.5 opacity-60" />
                           </button>
                         </th>
-                        {detailedView && (
+                        {detailedView && !isRogaining && (
                           <th className="hidden sm:table-cell py-1.5 px-2 text-right">
                             Diff
                           </th>
                         )}
-                        {detailedView && isRogaining ? (
+                        {isRogaining ? (
                           <>
                             <th className="hidden sm:table-cell py-1.5 px-2 text-right whitespace-nowrap">
                               Kontr.
                             </th>
                             <th className="hidden md:table-cell py-1.5 px-2 text-right whitespace-nowrap">Brutto</th>
+                            <th className="hidden sm:table-cell py-1.5 px-2 text-right whitespace-nowrap">Avdrag</th>
                             <th className="py-1.5 px-2 text-right whitespace-nowrap">Poäng</th>
                           </>
                         ) : detailedView ? (
@@ -847,25 +855,15 @@ export function SplitsAnalysisTable({
                           displayedTimeSec !== null
                             ? displayedTimeSec - leaderSec
                             : null;
-                        const ptsDiff =
-                          isRogaining &&
-                          timedIdx !== -1 &&
-                          leaderPts !== null &&
-                          r.validation?.rogainingPoints !== undefined &&
-                          r.validation?.rogainingPoints !== null
-                            ? r.validation.rogainingPoints - leaderPts
-                            : null;
                         const totalTimeLossSec =
                           r.validation?.totalTimeLossSec ??
                           r.publicTotalTimeLossSec;
 
                         const isExpanded = expandedRunnerId === r.id;
-                        const totalCols = detailedView
-                          ? 4 +
-                            visibleLegColumns.length +
-                            1 +
-                            (isRogaining ? 3 : 1)
-                          : 4 + visibleLegColumns.length;
+                        const totalCols =
+                          4 +
+                          visibleLegColumns.length +
+                          (isRogaining ? 4 : detailedView ? 2 : 0);
 
                         return (
                           <React.Fragment key={r.id}>
@@ -1156,23 +1154,17 @@ export function SplitsAnalysisTable({
                               </div>
                             </td>
 
-                            {detailedView && (
+                            {detailedView && !isRogaining && (
                               <td className="hidden sm:table-cell py-1.5 px-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                {isRogaining
-                                  ? ptsDiff !== null
-                                    ? ptsDiff === 0
-                                      ? '0 p'
-                                      : `${ptsDiff} p`
-                                    : '—'
-                                  : diff !== null
-                                    ? diff === 0
-                                      ? '0:00'
-                                      : `${diff > 0 ? '+' : '−'}${formatDurationMmSs(Math.abs(diff))}`
-                                    : '—'}
+                                {diff !== null
+                                  ? diff === 0
+                                    ? '0:00'
+                                    : `${diff > 0 ? '+' : '−'}${formatDurationMmSs(Math.abs(diff))}`
+                                  : '—'}
                               </td>
                             )}
 
-                            {detailedView && isRogaining ? (
+                            {isRogaining ? (
                               <>
                                 <td className="hidden sm:table-cell py-1.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                                   {r.validation
@@ -1182,17 +1174,18 @@ export function SplitsAnalysisTable({
                                 <td className="hidden md:table-cell py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                                   {r.validation?.rogainingGrossPoints !== undefined &&
                                   r.validation?.rogainingGrossPoints !== null ? (
-                                    <span>
-                                      {r.validation.rogainingGrossPoints} p
-                                      {(r.validation.rogainingOvertimePenalty ?? 0) > 0 && (
-                                        <span className="text-red-600 dark:text-red-400 ml-1">
-                                          (-{r.validation.rogainingOvertimePenalty} p)
-                                        </span>
-                                      )}
-                                    </span>
+                                    <span>{r.validation.rogainingGrossPoints} p</span>
                                   ) : (
                                     <span className="text-slate-300 dark:text-slate-700">—</span>
                                   )}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono tabular-nums text-red-600 dark:text-red-400 whitespace-nowrap">
+                                  {r.validation?.rogainingOvertimePenalty === undefined ||
+                                  r.validation.rogainingOvertimePenalty === null
+                                    ? '—'
+                                    : r.validation.rogainingOvertimePenalty > 0
+                                      ? `-${r.validation.rogainingOvertimePenalty} p`
+                                      : '0 p'}
                                 </td>
                                 <td className="py-1.5 px-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                                   {r.validation?.rogainingPoints !== undefined &&
@@ -1241,6 +1234,8 @@ export function SplitsAnalysisTable({
                                     ) ?? course
                                   }
                                   classCompetitors={inClass}
+                                  competitionFormat={competitionFormat}
+                                  rogainingMaxTimeSec={rogainingMaxTimeSec}
                                   onClose={() => setExpandedRunnerId(null)}
                                 />
                               </td>

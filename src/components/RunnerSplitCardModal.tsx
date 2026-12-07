@@ -1,6 +1,11 @@
 import React, { useMemo } from 'react';
 import { Award, Clock, Compass, Sparkles, Star, X } from 'lucide-react';
-import type { CompClass, Course, SplitLegResult } from '../types/sportident';
+import type {
+  CompClass,
+  CompetitionFormat,
+  Course,
+  SplitLegResult,
+} from '../types/sportident';
 import {
   formatDurationMmSs,
   formatSecondsAsClock,
@@ -17,6 +22,8 @@ interface RunnerSplitCardModalProps {
   compClass: CompClass | null;
   course: Course | null;
   classCompetitors: CompetitorWithOptionalEffectiveStatus[];
+  competitionFormat?: CompetitionFormat;
+  rogainingMaxTimeSec?: number;
   showSiNumber?: boolean;
   onClose: () => void;
 }
@@ -26,10 +33,13 @@ export function RunnerSplitCardModal({
   compClass,
   course,
   classCompetitors,
+  competitionFormat,
+  rogainingMaxTimeSec,
   showSiNumber = true,
   onClose,
 }: RunnerSplitCardModalProps) {
-  const isRogaining = compClass?.classFormat === 'ROGAINING';
+  const isRogaining =
+    competitionFormat === 'ROGAINING' || compClass?.classFormat === 'ROGAINING';
 
   const placementInfo = useMemo(() => {
     if (
@@ -221,13 +231,21 @@ export function RunnerSplitCardModal({
           {isRogaining ? (
             <>
               <div className="mt-0.5 font-mono tabular-nums text-sm font-semibold text-emerald-700 dark:text-emerald-400">
-                {val?.rogainingPoints ?? 0} p
+                {val?.rogainingPoints === undefined || val.rogainingPoints === null
+                  ? '—'
+                  : `${val.rogainingPoints} p`}
               </div>
               <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                Brutto {val?.rogainingGrossPoints ?? 0} p
-                {(val?.rogainingOvertimePenalty ?? 0) > 0
-                  ? ` (-${val?.rogainingOvertimePenalty} p)`
-                  : ''}
+                {val?.rogainingGrossPoints === undefined ||
+                val.rogainingGrossPoints === null
+                  ? 'Brutto —'
+                  : `Brutto ${val.rogainingGrossPoints} p`}
+              </div>
+              <div className="text-[10px] font-mono tabular-nums text-red-600 dark:text-red-400 truncate">
+                {val?.rogainingOvertimePenalty === undefined ||
+                val.rogainingOvertimePenalty === null
+                  ? 'Avdrag —'
+                  : `Avdrag -${val.rogainingOvertimePenalty} p`}
               </div>
             </>
           ) : (
@@ -260,7 +278,11 @@ export function RunnerSplitCardModal({
           {isRogaining ? (
             <>
               <div className="mt-0.5 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {formatDurationMmSs(compClass?.rogainingMaxTimeSec ?? 2700)}
+                {formatDurationMmSs(
+                  rogainingMaxTimeSec ??
+                    compClass?.rogainingMaxTimeSec ??
+                    (competitionFormat === 'ROGAINING' ? 180 * 60 : 2700)
+                )}
               </div>
               <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
                 {(val?.rogainingOvertimeSec ?? 0) > 0

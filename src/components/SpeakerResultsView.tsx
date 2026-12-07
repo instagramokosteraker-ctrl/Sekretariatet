@@ -222,6 +222,8 @@ export function SpeakerResultsView({
               classCompetitors={competitors.filter(
                 (c) => c.classId === inspectedRunner.classId
               )}
+              competitionFormat={competition.format}
+              rogainingMaxTimeSec={competition.rogainingMaxTimeSec}
               onClose={() => setInspectedRunner(null)}
             />
           </div>
@@ -232,6 +234,8 @@ export function SpeakerResultsView({
         classes={classes}
         courses={courses}
         competitionDate={competition.date}
+        competitionFormat={competition.format}
+        rogainingMaxTimeSec={competition.rogainingMaxTimeSec}
         competitors={competitors}
         radioControls={stations}
         selectedClassId={selectedClassId}

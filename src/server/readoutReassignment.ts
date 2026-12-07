@@ -6,6 +6,8 @@ import {
 import type {
   ClassCompetitionFormat,
   CompClass,
+  CompetitionMeta,
+  ControlDefinition,
   Competitor,
   Course,
   EmergencySettings,
@@ -94,12 +96,28 @@ function timestampToIso(value: unknown): string | null {
 
 function toCourse(id: string, value: unknown): Course {
   const data = asRecord(value);
+  const controlDefinitions: ControlDefinition[] = Array.isArray(data.controlDefinitions)
+    ? data.controlDefinitions.flatMap((entry) => {
+        const definition = asRecord(entry);
+        const code = Number(definition.code);
+        const points = Number(definition.points);
+        return Number.isInteger(code) &&
+          code >= 1 &&
+          code <= 999 &&
+          Number.isInteger(points) &&
+          points >= 0 &&
+          points <= 10000
+          ? [{ code, points, mandatory: definition.mandatory === true }]
+          : [];
+      })
+    : [];
   return {
     id: typeof data.courseId === 'string' ? data.courseId : id,
     name: typeof data.name === 'string' ? data.name : 'Bana',
     lengthMeters: Number(data.lengthMeters) || 0,
     climbMeters: Number(data.climbMeters) || 0,
     controls: Array.isArray(data.controls) ? data.controls.map(Number) : [],
+    controlDefinitions,
   };
 }
 
@@ -621,11 +639,24 @@ export async function reassignReadoutResult(
           ? (competition.controlTimeOffsets as Record<string, number>)
           : {},
     };
+    const rogainingMaxTimeSec = decodeSeconds(competition.rogainingMaxTimeSec);
+    const rogainingPenaltyPerMin = Number(competition.rogainingPenaltyPerMin);
+    const competitionSettings = {
+      format: competition.format === 'ROGAINING' ? 'ROGAINING' : 'ORIENTEERING',
+      ...(rogainingMaxTimeSec !== null ? { rogainingMaxTimeSec } : {}),
+      ...(Number.isInteger(rogainingPenaltyPerMin) && rogainingPenaltyPerMin >= 0
+        ? { rogainingPenaltyPerMin }
+        : {}),
+    } satisfies Pick<
+      CompetitionMeta,
+      'format' | 'rogainingMaxTimeSec' | 'rogainingPenaltyPerMin'
+    >;
     const competitors = competitorsSnapshot.docs.map((snapshot) =>
       mapFirestoreCompetitor(snapshot.id, snapshot.data(), {
         classes,
         courses,
         competitionZeroTimeSec: zeroTimeSec,
+        competition: competitionSettings,
         emergency,
       })
     );
@@ -655,7 +686,8 @@ export async function reassignReadoutResult(
         classes,
         courses,
         zeroTimeSec,
-        emergency
+        emergency,
+        competitionSettings
       );
     } catch (error) {
       throw new ReadoutReassignmentError(
