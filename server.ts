@@ -977,13 +977,13 @@ function validateCompetitorReadout(
   punches: CardPunch[],
   emergency: EmergencySettings
 ): ReadoutValidation {
-  const assignedCourse =
-    courses.find((c) => c.id === compClass?.courseId) ?? courses[0] ?? null;
+  const classCourse =
+    courses.find((course) => course.id === compClass?.courseId) ?? null;
 
   if (compClass?.classFormat === 'ROGAINING') {
     return evaluateRogainingReadout(
       compClass,
-      assignedCourse,
+      classCourse,
       courses,
       effectiveStartSec,
       finishTimeSec,
@@ -991,6 +991,8 @@ function validateCompetitorReadout(
       emergency
     );
   }
+
+  const assignedCourse = classCourse ?? courses[0] ?? null;
 
   if (compClass?.classFormat === 'FORKED') {
     const forkPool =
@@ -5081,8 +5083,10 @@ async function startServer() {
     const course: Course = {
       id: body.id?.trim() || `crs-${Date.now()}`,
       name: body.name.trim(),
-      lengthMeters: Number(body.lengthMeters) || 3500,
-      climbMeters: Number(body.climbMeters) || 80,
+      lengthMeters:
+        body.lengthMeters !== undefined ? Number(body.lengthMeters) : 3500,
+      climbMeters:
+        body.climbMeters !== undefined ? Number(body.climbMeters) : 80,
       controls: body.controls.map(Number).filter((n) => Number.isFinite(n) && n > 0),
     };
     const existingIndex = db.courses.findIndex((existing) => existing.id === course.id);

@@ -600,7 +600,7 @@ export function SplitsAnalysisTable({
                   </h3>
                   {isRogaining ? (
                     <span className="text-xs text-slate-500 dark:text-slate-400">
-                      Rogaining · Max {Math.round((rogainingMaxTimeSec ?? cls.rogainingMaxTimeSec ?? (competitionFormat === 'ROGAINING' ? 10800 : 2700)) / 60)} min
+                      Rogaining · Max {Math.round((cls.rogainingMaxTimeSec ?? rogainingMaxTimeSec ?? (competitionFormat === 'ROGAINING' ? 10800 : 2700)) / 60)} min
                     </span>
                   ) : isForked ? (
                     <span className="text-xs text-slate-500 dark:text-slate-400">

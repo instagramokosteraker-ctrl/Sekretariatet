@@ -279,8 +279,8 @@ export function RunnerSplitCardModal({
             <>
               <div className="mt-0.5 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {formatDurationMmSs(
-                  rogainingMaxTimeSec ??
-                    compClass?.rogainingMaxTimeSec ??
+                  compClass?.rogainingMaxTimeSec ??
+                    rogainingMaxTimeSec ??
                     (competitionFormat === 'ROGAINING' ? 180 * 60 : 2700)
                 )}
               </div>

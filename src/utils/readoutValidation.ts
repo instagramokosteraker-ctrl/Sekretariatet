@@ -123,8 +123,14 @@ function getRogainingControlPoints(code: number): number {
 
 function getControlDefinition(
   code: number,
-  courses: Course[]
+  courses: Course[],
+  assignedCourse: Course | null
 ): ControlDefinition | undefined {
+  const assignedDefinition = assignedCourse?.controlDefinitions?.find(
+    (definition) => definition.code === code
+  );
+  if (assignedDefinition || assignedCourse) return assignedDefinition;
+
   return courses
     .flatMap((course) => course.controlDefinitions ?? [])
     .find((definition) => definition.code === code);
@@ -169,7 +175,7 @@ function evaluateRogainingReadout(
 
     visitedCodes.add(p.code);
     const pts =
-      getControlDefinition(p.code, courses)?.points ??
+      getControlDefinition(p.code, courses, assignedCourse)?.points ??
       getRogainingControlPoints(p.code);
     grossPoints += pts;
     const cum = p.timeSec >= effectiveStartSec ? p.timeSec - effectiveStartSec : null;
@@ -205,13 +211,15 @@ function evaluateRogainingReadout(
       ? finishTimeSec - effectiveStartSec
       : 0;
   const maxTimeSec =
-    competition?.format === 'ROGAINING'
+    compClass?.rogainingMaxTimeSec ??
+    (competition?.format === 'ROGAINING'
       ? competition.rogainingMaxTimeSec ?? 180 * 60
-      : compClass?.rogainingMaxTimeSec ?? 2700;
+      : 2700);
   const penaltyPerMin =
-    competition?.format === 'ROGAINING'
+    compClass?.rogainingPenaltyPerMin ??
+    (competition?.format === 'ROGAINING'
       ? competition.rogainingPenaltyPerMin ?? 1
-      : compClass?.rogainingPenaltyPerMin ?? 10;
+      : 10);
   const score = calculateRogainingScore(
     grossPoints,
     runSec,

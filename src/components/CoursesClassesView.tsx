@@ -79,6 +79,9 @@ export function CoursesClassesView({
   const [importBusy, setImportBusy] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
+  const effectiveClassFormat: ClassCompetitionFormat =
+    competitionFormat === 'ROGAINING' ? 'ROGAINING' : classFormat;
+
   const effectiveImport = useMemo(() => {
     if (!importParsed) return null;
     return buildEffectiveCourseImportBatch(importParsed, {
@@ -143,7 +146,12 @@ export function CoursesClassesView({
     setEditingClass(cls);
     setClassName(cls.name);
     setClassFormat(cls.classFormat ?? 'STANDARD');
-    setClassCourseId(cls.courseId ?? courses[0]?.id ?? '');
+    setClassCourseId(
+      cls.courseId ??
+        (competitionFormat === 'ROGAINING' || cls.classFormat === 'ROGAINING'
+          ? ''
+          : courses[0]?.id ?? '')
+    );
     setForkCourseIds(
       cls.forkCourseIds && cls.forkCourseIds.length > 0
         ? cls.forkCourseIds
@@ -152,10 +160,14 @@ export function CoursesClassesView({
         : []
     );
     setRogainingMaxMin(
-      cls.rogainingMaxTimeSec ? String(Math.round(cls.rogainingMaxTimeSec / 60)) : '45'
+      cls.rogainingMaxTimeSec != null
+        ? String(Math.round(cls.rogainingMaxTimeSec / 60))
+        : '45'
     );
     setRogainingPenaltyPerMin(
-      cls.rogainingPenaltyPerMin ? String(cls.rogainingPenaltyPerMin) : '10'
+      cls.rogainingPenaltyPerMin != null
+        ? String(cls.rogainingPenaltyPerMin)
+        : '10'
     );
     setFreeStart(cls.freeStart);
     setAutoMatchCourse(cls.autoMatchCourse);
@@ -218,8 +230,8 @@ export function CoursesClassesView({
       await onSaveCourse(
         {
           name: courseName.trim(),
-          lengthMeters: Number(lengthMeters) || 3500,
-          climbMeters: Number(climbMeters) || 80,
+          lengthMeters: Number(lengthMeters) || 0,
+          climbMeters: Number(climbMeters) || 0,
           controls: parsedControls,
           controlDefinitions: parsedControls.map((code) => ({
             code,
@@ -246,10 +258,8 @@ export function CoursesClassesView({
     if (!className.trim()) return;
 
     const effectiveCourseId =
-      classFormat === 'FORKED'
+      effectiveClassFormat === 'FORKED'
         ? forkCourseIds[0] ?? classCourseId ?? null
-        : classFormat === 'ROGAINING'
-        ? null
         : classCourseId || null;
 
     setClassActionError(null);
@@ -258,19 +268,19 @@ export function CoursesClassesView({
         {
           name: className.trim(),
           courseId: effectiveCourseId,
-          classFormat,
-          forkCourseIds: classFormat === 'FORKED' ? forkCourseIds : [],
+          classFormat: effectiveClassFormat,
+          forkCourseIds: effectiveClassFormat === 'FORKED' ? forkCourseIds : [],
           rogainingMaxTimeSec:
-            classFormat === 'ROGAINING'
+            effectiveClassFormat === 'ROGAINING'
               ? Math.max(60, (Number(rogainingMaxMin) || 45) * 60)
               : null,
           rogainingPenaltyPerMin:
-            classFormat === 'ROGAINING'
-              ? Math.max(1, Number(rogainingPenaltyPerMin) || 10)
+            effectiveClassFormat === 'ROGAINING'
+              ? Math.max(0, Number(rogainingPenaltyPerMin) || 0)
               : null,
           allowDirectEntry: true,
           freeStart,
-          autoMatchCourse: classFormat === 'FORKED' ? true : autoMatchCourse,
+          autoMatchCourse: effectiveClassFormat === 'FORKED' ? true : autoMatchCourse,
         },
         editingClass?.id
       );
@@ -747,7 +757,7 @@ export function CoursesClassesView({
           </div>
           <form onSubmit={submitClass} className="p-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
+              <div className={competitionFormat === 'ROGAINING' ? 'sm:col-span-3' : ''}>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Klassnamn
                 </label>
@@ -761,43 +771,53 @@ export function CoursesClassesView({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Tävlingstyp / Banformat
-                </label>
-                <select
-                  value={classFormat}
-                  onChange={(e) => setClassFormat(e.target.value as ClassCompetitionFormat)}
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
-                >
-                  <option value="STANDARD">Standard linjebana (kontroller i ordningsföljd)</option>
-                  <option value="FORKED">Gafflad banpool (automatisk gaffelmatchning)</option>
-                  <option value="ROGAINING">Rogaining / Poäng-OL (valfri ordning + maxtid)</option>
-                </select>
-              </div>
-
-              {classFormat === 'STANDARD' && (
+              {competitionFormat !== 'ROGAINING' && (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Standardbana
+                    Tävlingstyp / Banformat
+                  </label>
+                  <select
+                    value={classFormat}
+                    onChange={(e) => setClassFormat(e.target.value as ClassCompetitionFormat)}
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                  >
+                    <option value="STANDARD">Standard linjebana (kontroller i ordningsföljd)</option>
+                    <option value="FORKED">Gafflad banpool (automatisk gaffelmatchning)</option>
+                    <option value="ROGAINING">Rogaining / Poäng-OL (valfri ordning + maxtid)</option>
+                  </select>
+                </div>
+              )}
+
+              {(effectiveClassFormat === 'STANDARD' ||
+                effectiveClassFormat === 'ROGAINING') && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {effectiveClassFormat === 'ROGAINING'
+                      ? 'Rogainingbana / kontrollpool'
+                      : 'Standardbana'}
                   </label>
                   <select
                     value={classCourseId}
                     onChange={(e) => setClassCourseId(e.target.value)}
                     className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
                   >
+                    {effectiveClassFormat === 'ROGAINING' && (
+                      <option value="">Alla banor</option>
+                    )}
                     {courses.map((cr) => (
                       <option key={cr.id} value={cr.id}>
                         {cr.name}
+                        {effectiveClassFormat === 'ROGAINING'
+                          ? ` (${cr.controls.length} kontroller)`
+                          : ''}
                       </option>
                     ))}
                   </select>
                 </div>
               )}
-
             </div>
 
-            {classFormat === 'FORKED' && (
+            {effectiveClassFormat === 'FORKED' && (
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Tillåtna gafflingsvarianter för klassen
@@ -823,7 +843,7 @@ export function CoursesClassesView({
               </div>
             )}
 
-            {classFormat === 'ROGAINING' && (
+            {effectiveClassFormat === 'ROGAINING' && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 items-center">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -844,7 +864,7 @@ export function CoursesClassesView({
                   </label>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     max={100}
                     value={rogainingPenaltyPerMin}
                     onChange={(e) => setRogainingPenaltyPerMin(e.target.value)}
@@ -852,8 +872,7 @@ export function CoursesClassesView({
                   />
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Kontrollpoäng beräknas ur kontrollens tiotal (t.ex. (31) = 30 p, (55) = 50 p, (100) =
-                  100 p).
+                  Banans kontroller styr kontrollpoolen. Maxtid och avdrag gäller den här klassen.
                 </p>
               </div>
             )}
@@ -869,7 +888,7 @@ export function CoursesClassesView({
                   />
                   <span>Fri starttid</span>
                 </label>
-                {classFormat === 'STANDARD' && (
+                {effectiveClassFormat === 'STANDARD' && (
                   <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -982,7 +1001,13 @@ export function CoursesClassesView({
               </thead>
               <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
                 {classes.map((cls) => {
-                  const fmt = cls.classFormat ?? 'STANDARD';
+                  const fmt =
+                    competitionFormat === 'ROGAINING'
+                      ? 'ROGAINING'
+                      : cls.classFormat ?? 'STANDARD';
+                  const assignedCourseName = courses.find(
+                    (course) => course.id === cls.courseId
+                  )?.name;
                   const forkNames = (cls.forkCourseIds ?? [])
                     .map((id) => courses.find((c) => c.id === id)?.name)
                     .filter(Boolean);
@@ -995,7 +1020,9 @@ export function CoursesClassesView({
                       <td className="py-1.5 px-2 min-w-0">
                         {fmt === 'ROGAINING' ? (
                           <div className="text-slate-800 dark:text-slate-200 font-medium truncate">
-                            Poäng-OL ({Math.round((cls.rogainingMaxTimeSec ?? 2700) / 60)}m / -{cls.rogainingPenaltyPerMin ?? 10}p)
+                            Poäng-OL · {assignedCourseName ?? 'Alla banor'} ·{' '}
+                            {Math.round((cls.rogainingMaxTimeSec ?? 2700) / 60)}m / -
+                            {cls.rogainingPenaltyPerMin ?? 10}p
                           </div>
                         ) : fmt === 'FORKED' ? (
                           <div className="text-slate-800 dark:text-slate-200 font-medium truncate max-w-[160px] sm:max-w-[200px]" title={forkNames.join(' / ')}>

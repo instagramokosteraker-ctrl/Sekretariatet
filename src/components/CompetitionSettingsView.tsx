@@ -115,12 +115,6 @@ export function CompetitionSettingsView({
   const [competitionFormat, setCompetitionFormat] = useState(
     competition.format ?? 'ORIENTEERING'
   );
-  const [rogainingMaxMinutes, setRogainingMaxMinutes] = useState(
-    String(Math.round((competition.rogainingMaxTimeSec ?? 180 * 60) / 60))
-  );
-  const [rogainingPenaltyPerMinute, setRogainingPenaltyPerMinute] = useState(
-    String(competition.rogainingPenaltyPerMin ?? 1)
-  );
   const [compStatus, setCompStatus] = useState(competition.status ?? 'UPCOMING');
   const [statusSaving, setStatusSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -149,12 +143,6 @@ export function CompetitionSettingsView({
     setCompArena(competition.arenaInfo ?? '');
     setCompSeries(competition.seriesName ?? '');
     setCompetitionFormat(competition.format ?? 'ORIENTEERING');
-    setRogainingMaxMinutes(
-      String(Math.round((competition.rogainingMaxTimeSec ?? 180 * 60) / 60))
-    );
-    setRogainingPenaltyPerMinute(
-      String(competition.rogainingPenaltyPerMin ?? 1)
-    );
   }, [
     competition.name,
     competition.organizer,
@@ -163,8 +151,6 @@ export function CompetitionSettingsView({
     competition.arenaInfo,
     competition.seriesName,
     competition.format,
-    competition.rogainingMaxTimeSec,
-    competition.rogainingPenaltyPerMin,
   ]);
 
   useEffect(() => {
@@ -198,8 +184,6 @@ export function CompetitionSettingsView({
       arenaInfo: compArena.trim(),
       seriesName: compSeries.trim(),
       format: competitionFormat,
-      rogainingMaxTimeSec: Math.max(60, Number(rogainingMaxMinutes) * 60),
-      rogainingPenaltyPerMin: Math.max(0, Number(rogainingPenaltyPerMinute)),
     });
     setCompSavedMsg('Inställningar sparade!');
     setTimeout(() => setCompSavedMsg(null), 3000);
@@ -531,38 +515,6 @@ export function CompetitionSettingsView({
               />
             </div>
 
-            {competitionFormat === 'ROGAINING' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Maxtid (minuter)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={1440}
-                    value={rogainingMaxMinutes}
-                    onChange={(e) => setRogainingMaxMinutes(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Straff per påbörjad minut
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={10000}
-                    value={rogainingPenaltyPerMinute}
-                    onChange={(e) => setRogainingPenaltyPerMinute(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                    required
-                  />
-                </div>
-              </div>
-            )}
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Arrangerande klubb
