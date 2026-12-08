@@ -1333,12 +1333,20 @@ export function StartCorralView({
                               checkTimeSec: activeClockSec,
                             })
                           }
-                          className="px-1.5 py-0.5 text-[10px] font-medium text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded whitespace-nowrap shrink-0"
+                          aria-label={`Checka av ${r.fullName} i fållan`}
+                          className="inline-flex min-h-8 min-w-8 items-center justify-center gap-1 px-2 py-1 text-[11px] font-semibold text-white bg-sky-700 hover:bg-sky-800 active:bg-sky-900 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-md shadow-sm ring-1 ring-sky-800/20 whitespace-nowrap shrink-0"
                         >
-                          Check
+                          <Check className="w-4 h-4" aria-hidden="true" />
+                          <span>Check</span>
                         </button>
                       ) : r.effectiveStatus === 'CHECKED' ? (
-                        <span className="text-[10px] text-slate-500 shrink-0">Checkad</span>
+                        <span
+                          className="inline-flex min-h-8 min-w-8 items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0"
+                          title="Checkad"
+                          aria-label={`${r.fullName} är checkad`}
+                        >
+                          <Check className="w-5 h-5" aria-hidden="true" />
+                        </span>
                       ) : (
                         <RunnerStatusIndicator status={r.effectiveStatus} compact />
                       )}
@@ -1415,7 +1423,7 @@ export function StartCorralView({
                 <th className="py-1.5 px-2">Namn</th>
                 <th className="hidden sm:table-cell py-1.5 px-2">Klubb</th>
                 <th className="py-1.5 px-2 font-mono w-20">Starttid</th>
-                <th className="hidden md:table-cell py-1.5 px-2">Klass</th>
+                <th className="py-1.5 px-2">Klass</th>
                 <th
                   className="py-1.5 px-1 w-7 text-center"
                   title="Status"
@@ -1522,7 +1530,7 @@ export function StartCorralView({
                       {startClock}
                     </td>
 
-                    <td className="hidden md:table-cell py-1.5 px-2 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                    <td className="py-1.5 px-2 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {cls?.name ?? '-'}
                     </td>
 
