@@ -679,6 +679,54 @@ export function StartCorralView({
     [competitors, nextMinuteFloor]
   );
 
+  const falla1Runners = useMemo(
+    () =>
+      competitors
+        .filter(
+          (c) =>
+            c.allocatedStartSec !== null &&
+            Math.floor(c.allocatedStartSec / 60) * 60 === currentMinuteFloor
+        )
+        .sort((a, b) => (a.allocatedStartSec ?? 0) - (b.allocatedStartSec ?? 0)),
+    [competitors, currentMinuteFloor]
+  );
+
+  const falla2Runners = useMemo(
+    () =>
+      competitors
+        .filter(
+          (c) =>
+            c.allocatedStartSec !== null &&
+            Math.floor(c.allocatedStartSec / 60) * 60 === currentMinuteFloor - 60
+        )
+        .sort((a, b) => (a.allocatedStartSec ?? 0) - (b.allocatedStartSec ?? 0)),
+    [competitors, currentMinuteFloor]
+  );
+
+  const falla3Runners = useMemo(
+    () =>
+      competitors
+        .filter(
+          (c) =>
+            c.allocatedStartSec !== null &&
+            Math.floor(c.allocatedStartSec / 60) * 60 === currentMinuteFloor - 120
+        )
+        .sort((a, b) => (a.allocatedStartSec ?? 0) - (b.allocatedStartSec ?? 0)),
+    [competitors, currentMinuteFloor]
+  );
+
+  const activeStartRunners = useMemo(
+    () =>
+      competitors
+        .filter(
+          (c) =>
+            c.allocatedStartSec !== null &&
+            Math.floor(c.allocatedStartSec / 60) * 60 === currentMinuteFloor - 180
+        )
+        .sort((a, b) => (a.allocatedStartSec ?? 0) - (b.allocatedStartSec ?? 0)),
+    [competitors, currentMinuteFloor]
+  );
+
   const filteredStartList = useMemo(() => {
     const q = search.trim().toLowerCase();
     return competitors
@@ -1176,17 +1224,23 @@ export function StartCorralView({
             </div>
           </div>
 
-          <div className="flex items-baseline justify-between gap-3">
-            <div className="text-3xl sm:text-4xl font-mono tabular-nums font-bold tracking-tight">
-              {formatSecondsAsClock(callupClockSec)}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-lg bg-slate-800 px-3 py-2">
+              <div className="text-[11px] text-slate-300">Gå fram-tid</div>
+              <div className="text-2xl sm:text-3xl font-mono tabular-nums font-bold tracking-tight">
+                {formatSecondsAsClock(callupClockSec)}
+              </div>
             </div>
-            <div className="text-right text-[11px] text-slate-400 font-mono tabular-nums">
-              <div>Nästa: {60 - secInMinute} s</div>
+            <div className="rounded-lg bg-slate-800 px-3 py-2">
+              <div className="text-[11px] text-slate-300">Tävlingstid</div>
+              <div className="text-2xl sm:text-3xl font-mono tabular-nums font-bold tracking-tight">
+                {formatSecondsAsClock(activeClockSec)}
+              </div>
               {clockMode === 'RACE_SIM' && (
                 <button
                   type="button"
                   onClick={() => setSimBaseSec((prev) => (prev + 60) % 86400)}
-                  className="text-red-400 hover:underline font-sans"
+                  className="mt-1 text-[11px] text-red-400 hover:underline"
                 >
                   +1 min
                 </button>
@@ -1219,93 +1273,74 @@ export function StartCorralView({
           </div>
         </section>
 
-        {/* Active & Next Minute Call-up Columns */}
-        <section className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
-              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                Startar nu ({formatSecondsAsClock(currentMinuteFloor).slice(0, 5)})
-              </span>
-              <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                {currentMinuteRunners.length} st
-              </span>
-            </div>
-            {currentMinuteRunners.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
-                Inga starter denna minut.
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
-                {currentMinuteRunners.map((r) => {
-                  const cls = classes.find((c) => c.id === r.classId)?.name ?? '-';
-                  return (
-                    <div
-                      key={r.id}
-                      className="py-1.5 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0 truncate">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          #{r.bib} {r.fullName}
-                        </span>
-                        <span className="text-[11px] text-slate-500 font-mono"> · {cls}</span>
-                      </div>
-                      {r.effectiveStatus === 'REGISTERED' ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void onUpdateCompetitor(r.id, {
-                              status: transitionStartCorralStatus(r.status, 'CHECK'),
-                              checkTimeSec: activeClockSec,
-                            })
-                          }
-                          className="px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded whitespace-nowrap shrink-0"
-                        >
-                          Check
-                        </button>
-                      ) : r.effectiveStatus === 'CHECKED' ? (
-                        <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
-                          Checkad
-                        </span>
-                      ) : (
-                        <RunnerStatusIndicator status={r.effectiveStatus} compact />
-                      )}
-                    </div>
-                  );
-                })}
+        {/* Four-stage start corral */}
+        <section className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+          {[
+            {
+              title: 'FÅLLA 1',
+              subtitle: 'Bli avprickad',
+              minuteFloor: currentMinuteFloor,
+              runners: falla1Runners,
+              canCheck: true,
+            },
+            {
+              title: 'FÅLLA 2',
+              subtitle: 'Få kontrollbeskrivning',
+              minuteFloor: currentMinuteFloor - 60,
+              runners: falla2Runners,
+              canCheck: false,
+            },
+            {
+              title: 'FÅLLA 3',
+              subtitle: 'Få karta',
+              minuteFloor: currentMinuteFloor - 120,
+              runners: falla3Runners,
+              canCheck: false,
+            },
+            {
+              title: 'Start',
+              subtitle: 'Utstämpling',
+              minuteFloor: currentMinuteFloor - 180,
+              runners: activeStartRunners,
+              canCheck: false,
+            },
+          ].map((stage) => (
+            <div
+              key={stage.title}
+              className="min-h-32 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden"
+            >
+              <div className="px-2 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                    {stage.title}
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums text-slate-500">
+                    {formatSecondsAsClock(stage.minuteFloor).slice(0, 5)}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {stage.subtitle}
+                </div>
               </div>
-            )}
-          </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
-              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                Nästa minut ({formatSecondsAsClock(nextMinuteFloor).slice(0, 5)})
-              </span>
-              <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                {nextMinuteRunners.length} st
-              </span>
-            </div>
-            {nextMinuteRunners.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
-                Inga starter nästa minut.
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
-                {nextMinuteRunners.map((r) => {
-                  const cls = classes.find((c) => c.id === r.classId)?.name ?? '-';
-                  return (
+              {stage.runners.length === 0 ? (
+                <p className="px-2 py-2 text-[11px] text-slate-400">Inga löpare</p>
+              ) : (
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+                  {stage.runners.map((r) => (
                     <div
                       key={r.id}
-                      className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                      className="px-2 py-1.5 flex items-center justify-between gap-1 text-[11px]"
                     >
                       <div className="min-w-0 truncate">
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          #{r.bib} {r.fullName}
+                          {r.fullName}
                         </span>
-                        <span className="text-[11px] text-slate-500 font-mono"> · {cls}</span>
+                        <span className="block font-mono tabular-nums text-slate-500">
+                          starttid {formatSecondsAsClock(r.allocatedStartSec)}
+                        </span>
                       </div>
-                      {(r.effectiveStatus === 'REGISTERED' ||
-                        r.effectiveStatus === 'DNS') ? (
+                      {stage.canCheck && r.effectiveStatus === 'REGISTERED' ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -1314,23 +1349,21 @@ export function StartCorralView({
                               checkTimeSec: activeClockSec,
                             })
                           }
-                          className="px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded whitespace-nowrap shrink-0"
+                          className="px-1.5 py-0.5 text-[10px] font-medium text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded whitespace-nowrap shrink-0"
                         >
                           Check
                         </button>
                       ) : r.effectiveStatus === 'CHECKED' ? (
-                        <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
-                          Checkad
-                        </span>
+                        <span className="text-[10px] text-slate-500 shrink-0">Checkad</span>
                       ) : (
                         <RunnerStatusIndicator status={r.effectiveStatus} compact />
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
         </section>
       </div>
 
