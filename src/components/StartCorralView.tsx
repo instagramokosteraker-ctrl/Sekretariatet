@@ -119,7 +119,7 @@ export function StartCorralView({
   const [clockMode, setClockMode] = useState<'REALTIME' | 'RACE_SIM'>('REALTIME');
   const [simBaseSec, setSimBaseSec] = useState<number>(() => competition.zeroTimeSec + 110);
   const [wallSec, setWallSec] = useState<number>(() => getStockholmClockSecondsNow());
-  const [corralOffsetMin, setCorralOffsetMin] = useState<number>(0);
+  const [corralOffsetMin, setCorralOffsetMin] = useState<number>(3);
   const [startBeepEnabled, setStartBeepEnabled] = useState<boolean>(false);
 
   const [startUsbAction, setStartUsbAction] = useState<StartUsbAction>(() => {
@@ -1249,24 +1249,6 @@ export function StartCorralView({
           </div>
 
           <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-1">
-              <span className="text-slate-400 text-[11px]">Fålla:</span>
-              {[0, 1, 2, 3].map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setCorralOffsetMin(m)}
-                  className={`px-2 py-0.5 text-[11px] rounded font-mono tabular-nums transition-colors whitespace-nowrap ${
-                    corralOffsetMin === m
-                      ? 'bg-red-600 text-white font-semibold'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  {m === 0 ? '0' : `+${m}m`}
-                </button>
-              ))}
-            </div>
-
             <div className="text-[11px] font-mono tabular-nums text-slate-400">
               {waitingCount} kvar · {checkedCount} check · {startedCount} ut
             </div>
@@ -1298,8 +1280,8 @@ export function StartCorralView({
               canCheck: false,
             },
             {
-              title: 'Start',
-              subtitle: 'Utstämpling',
+              title: 'I skogen',
+              subtitle: '',
               minuteFloor: currentMinuteFloor - 180,
               runners: activeStartRunners,
               canCheck: false,
@@ -1318,9 +1300,11 @@ export function StartCorralView({
                     {formatSecondsAsClock(stage.minuteFloor).slice(0, 5)}
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                  {stage.subtitle}
-                </div>
+                {stage.subtitle && (
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {stage.subtitle}
+                  </div>
+                )}
               </div>
 
               {stage.runners.length === 0 ? (

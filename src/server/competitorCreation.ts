@@ -17,6 +17,7 @@ export interface TrustedCompetitorCreateInput {
   rentalReturned: boolean;
   status: string;
   allocatedStartSec: number;
+  guessedTimeSec?: number;
   checkTimeSec: number;
   startTimeSec: number;
   finishTimeSec: number;
@@ -107,6 +108,8 @@ function validateCreateInput(value: unknown): TrustedCompetitorCreateInput {
     typeof input.status !== 'string' ||
     !VALID_STATUSES.has(input.status) ||
     !isBoundedInteger(input.allocatedStartSec, -1, 86400) ||
+    (input.guessedTimeSec !== undefined &&
+      !isBoundedInteger(input.guessedTimeSec, -1, 86400)) ||
     !isBoundedInteger(input.checkTimeSec, -1, 86400) ||
     !isBoundedInteger(input.startTimeSec, -1, 86400) ||
     !isBoundedInteger(input.finishTimeSec, -1, 86400) ||
@@ -135,6 +138,9 @@ function validateCreateInput(value: unknown): TrustedCompetitorCreateInput {
     rentalReturned: input.rentalReturned,
     status: input.status,
     allocatedStartSec: input.allocatedStartSec,
+    ...(isBoundedInteger(input.guessedTimeSec, -1, 86400)
+      ? { guessedTimeSec: input.guessedTimeSec }
+      : {}),
     checkTimeSec: input.checkTimeSec,
     startTimeSec: input.startTimeSec,
     finishTimeSec: input.finishTimeSec,
@@ -451,6 +457,9 @@ export async function createCompetitorWithAssignment(
       rentalReturned: input.rentalReturned,
       status: input.status,
       allocatedStartSec: input.allocatedStartSec,
+      ...(isBoundedInteger(input.guessedTimeSec, -1, 86400)
+        ? { guessedTimeSec: input.guessedTimeSec }
+        : {}),
       checkTimeSec: input.checkTimeSec,
       startTimeSec: input.startTimeSec,
       finishTimeSec: input.finishTimeSec,
@@ -476,6 +485,7 @@ export async function createCompetitorWithAssignment(
           classId: input.classId,
           status: input.status,
           allocatedStartSec: input.allocatedStartSec,
+          guessedTimeSec: input.guessedTimeSec,
           startTimeSec: input.startTimeSec,
           finishTimeSec: input.finishTimeSec,
           runningTimeSec: input.runningTimeSec,

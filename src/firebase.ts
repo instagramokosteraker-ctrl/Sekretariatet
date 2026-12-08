@@ -2493,6 +2493,7 @@ export async function syncFullSeasonToFirestore(
         isRentalCard: Boolean(cmp.isRentalCard),
         status,
         allocatedStartSec: encodeNullableSec(cmp.allocatedStartSec),
+        guessedTimeSec: encodeNullableSec(cmp.guessedTimeSec),
         checkTimeSec: encodeNullableSec(cmp.rawReadout?.checkTimeSec ?? cmp.checkTimeSec),
         startTimeSec: encodeNullableSec(cmp.rawReadout?.startTimeSec ?? cmp.startTimeSec),
         finishTimeSec: encodeNullableSec(cmp.rawReadout?.finishTimeSec ?? cmp.finishTimeSec),
@@ -3904,6 +3905,7 @@ export async function saveCompetitionImportToFirestore(params: {
       isRentalCard: Boolean(competitor.isRentalCard),
       status: competitor.status || 'REGISTERED',
       allocatedStartSec: encodeNullableSec(competitor.allocatedStartSec),
+      guessedTimeSec: encodeNullableSec(competitor.guessedTimeSec),
       checkTimeSec: encodeNullableSec(competitor.checkTimeSec),
       startTimeSec: encodeNullableSec(competitor.startTimeSec),
       finishTimeSec: encodeNullableSec(competitor.finishTimeSec),
@@ -5178,6 +5180,7 @@ export async function updateCompetitorInFirestore(
     'rentalReturned',
     'status',
     'allocatedStartSec',
+    'guessedTimeSec',
     'checkTimeSec',
     'startTimeSec',
     'finishTimeSec',
@@ -5190,6 +5193,7 @@ export async function updateCompetitorInFirestore(
       if (value === undefined) continue;
       mutable[field] =
         field === 'allocatedStartSec' ||
+        field === 'guessedTimeSec' ||
         field === 'checkTimeSec' ||
         field === 'startTimeSec' ||
         field === 'finishTimeSec' ||
@@ -7429,6 +7433,7 @@ export async function saveDirectCompetitionEntryToFirestore(params: {
     rentalReturned: false,
     status,
     allocatedStartSec,
+    guessedTimeSec: params.payload.guessedTimeSec ?? null,
     checkTimeSec: hasPendingReadout ? pendingReadout?.checkTimeSec ?? null : null,
     startTimeSec: hasPendingReadout ? pendingReadout?.startTimeSec ?? null : null,
     finishTimeSec,
@@ -7465,6 +7470,7 @@ export async function saveDirectCompetitionEntryToFirestore(params: {
     rentalReturned: false,
     status: competitor.status,
     allocatedStartSec: encodeNullableSec(allocatedStartSec),
+    guessedTimeSec: encodeNullableSec(params.payload.guessedTimeSec),
     checkTimeSec: encodeNullableSec(competitor.checkTimeSec),
     startTimeSec: encodeNullableSec(competitor.startTimeSec),
     finishTimeSec: encodeNullableSec(finishTimeSec),

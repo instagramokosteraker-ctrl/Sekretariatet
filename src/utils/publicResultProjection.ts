@@ -32,6 +32,7 @@ export interface PublicResultDocument extends Record<string, unknown> {
   startTimeSec: number;
   finishTimeSec: number;
   runningTimeSec: number;
+  guessedTimeSec?: number;
   radioSplits?: RadioSplit[];
   courseSplits?: PublicCourseSplit[];
   totalTimeLossSec?: number | null;
@@ -314,6 +315,7 @@ export function createPublicResultDocument(
     startTimeSec: encodeSec(competitor.startTimeSec),
     finishTimeSec: encodeSec(competitor.finishTimeSec),
     runningTimeSec: encodeSec(competitor.runningTimeSec),
+    guessedTimeSec: encodeSec(competitor.guessedTimeSec ?? null),
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
     courseSplits: projectPublicCourseSplits(validation?.splits),
     ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
@@ -356,6 +358,7 @@ export function toPublicCompetitorResult(
     startTimeSec: competitor.startTimeSec,
     finishTimeSec: competitor.finishTimeSec,
     runningTimeSec: competitor.runningTimeSec,
+    guessedTimeSec: competitor.guessedTimeSec,
     radioSplits: sanitizeRadioSplits(competitor.radioSplits),
     courseSplits: projectPublicCourseSplits(validation?.splits),
     ...(totalTimeLossSec === undefined ? {} : { totalTimeLossSec }),
@@ -405,6 +408,9 @@ export function createPublicResultDocumentFromFirestore(
     startTimeSec: encodeFirestoreSec(data.startTimeSec),
     finishTimeSec: encodeFirestoreSec(data.finishTimeSec),
     runningTimeSec: encodeFirestoreSec(data.runningTimeSec),
+    ...(encodeFirestoreSec(data.guessedTimeSec) === -1
+      ? {}
+      : { guessedTimeSec: encodeFirestoreSec(data.guessedTimeSec) }),
     ...(radioSplits === undefined
       ? {}
       : { radioSplits: sanitizeRadioSplits(radioSplits) }),
@@ -448,6 +454,7 @@ export function parsePublicResultDocument(
     startTimeSec: decodeFirestoreSec(data.startTimeSec),
     finishTimeSec: decodeFirestoreSec(data.finishTimeSec),
     runningTimeSec: decodeFirestoreSec(data.runningTimeSec),
+    guessedTimeSec: decodeFirestoreSec(data.guessedTimeSec),
     radioSplits: sanitizeRadioSplits(data.radioSplits),
     ...(Object.prototype.hasOwnProperty.call(data, 'courseSplits')
       ? { courseSplits: projectPublicCourseSplits(data.courseSplits) }

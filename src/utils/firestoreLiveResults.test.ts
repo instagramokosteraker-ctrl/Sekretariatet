@@ -43,6 +43,7 @@ function competitor(overrides: Partial<Competitor> = {}): Competitor {
     rentalReturned: false,
     status: 'CHECKED',
     allocatedStartSec: 36000,
+    guessedTimeSec: 3090,
     checkTimeSec: null,
     startTimeSec: 36000,
     finishTimeSec: null,
@@ -71,6 +72,7 @@ describe('Firestore live result mapping', () => {
         siNumber: 12345,
         status: 'PRELIMINARY_FIN',
         allocatedStartSec: 36000,
+        guessedTimeSec: 3090,
         startTimeSec: 36005,
         finishTimeSec: 36120,
         readoutAtIso: '2025-01-01T10:02:00.000Z',
@@ -83,6 +85,7 @@ describe('Firestore live result mapping', () => {
     expect(mapped.status).toBe('PRELIMINARY_FIN');
     expect(mapped.startTimeSec).toBe(36005);
     expect(mapped.finishTimeSec).toBe(36120);
+    expect(mapped.guessedTimeSec).toBe(3090);
     expect(mapped.runningTimeSec).toBeNull();
     expect(mapped.cardPunches).toEqual([{ code: 31, timeSec: 36060 }]);
     expect(mapped.validation?.splits[0]?.controlCode).toBe(31);

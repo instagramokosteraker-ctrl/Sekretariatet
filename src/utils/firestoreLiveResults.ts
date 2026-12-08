@@ -51,6 +51,7 @@ export function mapFirestoreCompetitor(
   const finishSec = decodeNullableSec(data.finishTimeSec);
   const manualFinishSec = decodeNullableSec(data.manualFinishTimeSec);
   const allocatedStartSec = decodeNullableSec(data.allocatedStartSec);
+  const guessedTimeSec = decodeNullableSec(data.guessedTimeSec);
   const readoutAtIso = typeof data.readoutAtIso === 'string' ? data.readoutAtIso : '';
   const hasReadout = Boolean(readoutAtIso) || punches.length > 0;
   const effectiveFinish = manualFinishSec ?? finishSec;
@@ -93,6 +94,7 @@ export function mapFirestoreCompetitor(
       ? { resultVerification: data.resultVerification as ResultVerification }
       : {}),
     allocatedStartSec,
+    guessedTimeSec,
     checkTimeSec: checkSec,
     startTimeSec: startSec,
     finishTimeSec: finishSec,

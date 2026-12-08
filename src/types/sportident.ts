@@ -537,6 +537,7 @@ export interface PublicCompetitorResult {
   startTimeSec: number | null;
   finishTimeSec: number | null;
   runningTimeSec: number | null;
+  guessedTimeSec?: number | null;
   radioSplits: RadioSplit[];
   courseSplits?: PublicCourseSplit[];
   totalTimeLossSec?: number | null;
