@@ -17,10 +17,12 @@ import type {
   SICardSeries,
 } from '../types/sportident';
 import {
+  formatDurationMmSs,
   formatSecondsAsClock,
   formatSiNumber,
   inferCardSeries,
   parseClockToSeconds,
+  parseDurationToSeconds,
 } from '../services/sportidentProtocol';
 import type {
   SerialConnectionStatus,
@@ -318,7 +320,7 @@ export function EntriesRegistrationView({
     setGuessedClock(
       competitor.guessedTimeSec == null
         ? ''
-        : formatSecondsAsClock(competitor.guessedTimeSec)
+        : formatDurationMmSs(competitor.guessedTimeSec)
     );
     setNameSuggestionOpen(false);
     setActiveNameSuggestionIndex(null);
@@ -345,7 +347,7 @@ export function EntriesRegistrationView({
 
     const allocSec = startClock.trim() ? parseClockToSeconds(startClock) : null;
     const guessedSec = guessedClock.trim()
-      ? parseClockToSeconds(guessedClock)
+      ? parseDurationToSeconds(guessedClock)
       : null;
     const cardSeries =
       selectedRunner?.siNumber === parsedSi
@@ -414,6 +416,7 @@ export function EntriesRegistrationView({
       setIsRentalCard(false);
       setIsBorrowedCard(false);
       setStartClock('');
+      setGuessedClock('');
     }
   };
 
@@ -821,7 +824,9 @@ export function EntriesRegistrationView({
 
             {competitionFormat === 'SKINKLOPPET' && (
               <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-600 dark:text-slate-400">Gissad löptid (HH:MM:SS):</span>
+                <span className="text-slate-600 dark:text-slate-400">
+                  Gissad löptid (MM:SS eller HH:MM:SS):
+                </span>
                 <input
                   type="text"
                   value={guessedClock}
@@ -861,6 +866,9 @@ export function EntriesRegistrationView({
                   <th className="py-1.5 px-2">Klass</th>
                   <th className="hidden md:table-cell py-1.5 px-2">SI-bricka</th>
                   <th className="hidden lg:table-cell py-1.5 px-2">Starttid</th>
+                  {competitionFormat === 'SKINKLOPPET' && (
+                    <th className="hidden sm:table-cell py-1.5 px-2">Gissad tid</th>
+                  )}
                   <th className="hidden sm:table-cell py-1.5 px-2">Status</th>
                   <th className="py-1.5 pl-2 pr-3.5 text-right">Hantera</th>
                 </tr>
@@ -915,6 +923,13 @@ export function EntriesRegistrationView({
                       <td className="hidden lg:table-cell py-1.5 px-2 font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-400">
                         {formatSecondsAsClock(c.startTimeSec ?? c.allocatedStartSec)}
                       </td>
+                      {competitionFormat === 'SKINKLOPPET' && (
+                        <td className="hidden sm:table-cell py-1.5 px-2 font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-400">
+                          {c.guessedTimeSec == null
+                            ? '—'
+                            : formatDurationMmSs(c.guessedTimeSec)}
+                        </td>
+                      )}
                       <td className="hidden sm:table-cell py-1.5 px-2 whitespace-nowrap">
                         <RunnerStatusIndicator status={c.status} compact />
                       </td>

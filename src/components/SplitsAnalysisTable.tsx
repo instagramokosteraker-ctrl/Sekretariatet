@@ -395,7 +395,8 @@ export function SplitsAnalysisTable({
           const isRogaining =
             competitionFormat === 'ROGAINING' || cls.classFormat === 'ROGAINING';
           const isSkinkloppet = competitionFormat === 'SKINKLOPPET';
-          const isForked = cls.classFormat === 'FORKED';
+          const isForked =
+            cls.classFormat === 'FORKED' && !isSkinkloppet;
           const course = courses.find((c) => c.id === cls.courseId) ?? null;
           const listedForkCourses = courses.filter((item) =>
             (cls.forkCourseIds ?? []).includes(item.id)
@@ -467,7 +468,7 @@ export function SplitsAnalysisTable({
           const sortMode = sortByClass[cls.id] ?? { kind: 'default' as const };
 
           const legColumns: { order: number; code: number; label: string; bestLegSec: number | null }[] =
-            !isRogaining && (course || isForked)
+            !isRogaining && !isSkinkloppet && (course || isForked)
               ? [
                   ...classControlCodes.map((ctrl, idx) => {
                     const order = idx + 1;

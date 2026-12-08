@@ -119,6 +119,21 @@ export function parseClockToSeconds(clockStr: string): number | null {
   return null;
 }
 
+export function parseDurationToSeconds(durationStr: string): number | null {
+  const parts = durationStr.trim().split(':').map(Number);
+  if (
+    parts.length < 2 ||
+    parts.length > 3 ||
+    parts.some((n) => !Number.isFinite(n) || n < 0)
+  ) {
+    return null;
+  }
+  if (parts.length === 2) {
+    return parts[0] * 60 + parts[1];
+  }
+  return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+
 export function getNowSecondsOfDay(): number {
   const d = new Date();
   return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();

@@ -3,8 +3,17 @@ import {
   calculateSkinkloppetDiff,
   sortSkinkloppetResults,
 } from './skinkloppetScoring';
+import {
+  formatDurationMmSs,
+  parseDurationToSeconds,
+} from '../services/sportidentProtocol';
 
 describe('Skinkloppet scoring', () => {
+  it('parses and formats entered guessed durations', () => {
+    expect(parseDurationToSeconds('51:30')).toBe(3090);
+    expect(parseDurationToSeconds('1:51:30')).toBe(6690);
+    expect(formatDurationMmSs(3090)).toBe('51:30');
+  });
   it('uses absolute difference regardless of whether the guess is too high or too low', () => {
     expect(calculateSkinkloppetDiff(3090, 3280)).toBe(190);
     expect(calculateSkinkloppetDiff(2700, 2220)).toBe(480);
