@@ -6,6 +6,7 @@ import {
   RefreshCw,
   Search,
   Timer,
+  UserCheck,
   UserPlus,
   Volume2,
   VolumeX,
@@ -1263,28 +1264,24 @@ export function StartCorralView({
               subtitle: '',
               minuteFloor: currentMinuteFloor - 180,
               runners: activeStartRunners,
-              canCheck: false,
             },
             {
               title: 'FÅLLA 3',
               subtitle: 'Få karta',
               minuteFloor: currentMinuteFloor - 120,
               runners: falla3Runners,
-              canCheck: false,
             },
             {
               title: 'FÅLLA 2',
               subtitle: 'Få kontrollbeskrivning',
               minuteFloor: currentMinuteFloor - 60,
               runners: falla2Runners,
-              canCheck: false,
             },
             {
               title: 'FÅLLA 1',
               subtitle: 'Bli avprickad',
               minuteFloor: currentMinuteFloor,
               runners: falla1Runners,
-              canCheck: true,
             },
           ].map((stage) => (
             <div
@@ -1324,7 +1321,7 @@ export function StartCorralView({
                           starttid {formatSecondsAsClock(r.allocatedStartSec)}
                         </span>
                       </div>
-                      {stage.canCheck && r.effectiveStatus === 'REGISTERED' ? (
+                      {r.effectiveStatus === 'REGISTERED' ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -1341,11 +1338,11 @@ export function StartCorralView({
                         </button>
                       ) : r.effectiveStatus === 'CHECKED' ? (
                         <span
-                          className="inline-flex min-h-8 min-w-8 items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0"
+                          className="inline-flex min-h-8 min-w-8 items-center justify-center text-amber-700 dark:text-amber-400 shrink-0"
                           title="Checkad"
                           aria-label={`${r.fullName} är checkad`}
                         >
-                          <Check className="w-5 h-5" aria-hidden="true" />
+                          <UserCheck className="w-5 h-5" aria-hidden="true" />
                         </span>
                       ) : (
                         <RunnerStatusIndicator status={r.effectiveStatus} compact />

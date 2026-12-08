@@ -548,6 +548,7 @@ service cloud.firestore {
           'readoutReceiptId',
           'status',
           'allocatedStartSec',
+          'guessedTimeSec',
           'checkTimeSec',
           'startTimeSec',
           'finishTimeSec',
@@ -619,6 +620,10 @@ service cloud.firestore {
           data.status == 'DNS'
         ) &&
         data.allocatedStartSec is int && data.allocatedStartSec >= -1 && data.allocatedStartSec <= 86400 &&
+        (
+          !data.keys().hasAny(['guessedTimeSec']) ||
+          (data.guessedTimeSec is int && data.guessedTimeSec >= -1 && data.guessedTimeSec <= 86400)
+        ) &&
         data.checkTimeSec is int && data.checkTimeSec >= -1 && data.checkTimeSec <= 86400 &&
         data.startTimeSec is int && data.startTimeSec >= -1 && data.startTimeSec <= 86400 &&
         data.finishTimeSec is int && data.finishTimeSec >= -1 && data.finishTimeSec <= 86400 &&
@@ -1960,6 +1965,7 @@ service cloud.firestore {
               'classId',
               'status',
               'allocatedStartSec',
+              'guessedTimeSec',
               'startTimeSec',
               'finishTimeSec',
               'runningTimeSec',
@@ -1995,6 +2001,10 @@ service cloud.firestore {
             data.finishTimeSec >= -1 && data.finishTimeSec <= 86400 &&
             data.runningTimeSec is int &&
             data.runningTimeSec >= -1 && data.runningTimeSec <= 86400 &&
+            (
+              !('guessedTimeSec' in data) ||
+              (data.guessedTimeSec is int && data.guessedTimeSec >= -1 && data.guessedTimeSec <= 86400)
+            ) &&
             (
               !('rogainingPoints' in data) ||
               data.rogainingPoints == null ||

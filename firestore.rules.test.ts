@@ -552,6 +552,7 @@ export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
         eventorOrgId: 'eventor-org-123',
         status: 'REGISTERED',
         allocatedStartSec: -1,
+        guessedTimeSec: 3090,
         checkTimeSec: -1,
         startTimeSec: -1,
         finishTimeSec: -1,
@@ -699,6 +700,7 @@ export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
       startTimeSec: -1,
       finishTimeSec: -1,
       runningTimeSec: -1,
+      guessedTimeSec: 3090,
       radioSplits: [],
       updatedAt: serverTimestamp(),
     };
