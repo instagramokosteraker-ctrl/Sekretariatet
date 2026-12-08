@@ -42,7 +42,7 @@ export type ResultVerification =
 export type EventLifecycleStatus = 'LIVE' | 'UPCOMING' | 'COMPLETED';
 
 export type ClassCompetitionFormat = 'STANDARD' | 'FORKED' | 'ROGAINING';
-export type CompetitionFormat = 'ORIENTEERING' | 'ROGAINING';
+export type CompetitionFormat = 'ORIENTEERING' | 'ROGAINING' | 'SKINKLOPPET';
 
 export interface ControlDefinition {
   code: number;
@@ -237,6 +237,7 @@ export interface Competitor {
   startTimeSec: number | null;
   finishTimeSec: number | null;
   manualFinishTimeSec?: number | null;
+  guessedTimeSec?: number | null;
   runningTimeSec: number | null;
   lastSeenControl: number | null;
   lastSeenTimeSec: number | null;

@@ -10,6 +10,7 @@ import {
 import type {
   ClubSettings,
   CompClass,
+  CompetitionFormat,
   Competitor,
   RunnerDbEntry,
   RunnerDbSource,
@@ -47,6 +48,7 @@ function formatRunnerSource(source: RunnerDbSource): string {
 
 interface EntriesRegistrationViewProps {
   classes: CompClass[];
+  competitionFormat?: CompetitionFormat;
   competitors: Competitor[];
   runnerDb: RunnerDbEntry[];
   clubSettings?: ClubSettings;
@@ -81,6 +83,7 @@ interface EntriesRegistrationViewProps {
 
 export function EntriesRegistrationView({
   classes,
+  competitionFormat = 'ORIENTEERING',
   competitors,
   runnerDb,
   clubSettings,
@@ -110,6 +113,7 @@ export function EntriesRegistrationView({
   const [isRentalCard, setIsRentalCard] = useState(false);
   const [isBorrowedCard, setIsBorrowedCard] = useState(false);
   const [startClock, setStartClock] = useState('');
+  const [guessedClock, setGuessedClock] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -291,6 +295,7 @@ export function EntriesRegistrationView({
     setIsRentalCard(false);
     setIsBorrowedCard(false);
     setStartClock('');
+    setGuessedClock('');
     setNameSuggestionOpen(false);
     setActiveNameSuggestionIndex(null);
     lastAutoFilledSiRef.current = null;
@@ -309,6 +314,11 @@ export function EntriesRegistrationView({
       competitor.allocatedStartSec == null
         ? ''
         : formatSecondsAsClock(competitor.allocatedStartSec)
+    );
+    setGuessedClock(
+      competitor.guessedTimeSec == null
+        ? ''
+        : formatSecondsAsClock(competitor.guessedTimeSec)
     );
     setNameSuggestionOpen(false);
     setActiveNameSuggestionIndex(null);
@@ -334,6 +344,9 @@ export function EntriesRegistrationView({
     setSuccessNotice(null);
 
     const allocSec = startClock.trim() ? parseClockToSeconds(startClock) : null;
+    const guessedSec = guessedClock.trim()
+      ? parseClockToSeconds(guessedClock)
+      : null;
     const cardSeries =
       selectedRunner?.siNumber === parsedSi
         ? selectedRunner.cardSeries
@@ -346,6 +359,7 @@ export function EntriesRegistrationView({
         isRentalCard,
         isBorrowedCard,
         allocatedStartSec: allocSec,
+        guessedTimeSec: competitionFormat === 'SKINKLOPPET' ? guessedSec : null,
       };
       if (parsedSi !== editingCompetitor.siNumber) {
         patch.siNumber = parsedSi;
@@ -378,6 +392,7 @@ export function EntriesRegistrationView({
       isBorrowedCard,
       runnerProfileId: selectedRunner?.id ?? null,
       allocatedStartSec: allocSec,
+      guessedTimeSec: competitionFormat === 'SKINKLOPPET' ? guessedSec : null,
     });
 
     setSaving(false);
@@ -803,6 +818,19 @@ export function EntriesRegistrationView({
                 className="w-28 px-2.5 py-1 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
               />
             </div>
+
+            {competitionFormat === 'SKINKLOPPET' && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-slate-600 dark:text-slate-400">Gissad löptid (HH:MM:SS):</span>
+                <input
+                  type="text"
+                  value={guessedClock}
+                  onChange={(e) => setGuessedClock(e.target.value)}
+                  placeholder="t.ex. 00:51:30"
+                  className="w-28 px-2.5 py-1 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
+                />
+              </div>
+            )}
           </div>
         </form>
       </section>

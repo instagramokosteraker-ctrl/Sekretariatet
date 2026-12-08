@@ -21,6 +21,10 @@ import {
 import { getLivePassageProgress } from '../utils/livePassage';
 import { updatePublicResultEventSnapshots } from '../utils/publicResultEventUpdates';
 import { sortRogainingResults } from '../utils/rogainingScoring';
+import {
+  calculateSkinkloppetDiff,
+  sortSkinkloppetResults,
+} from '../utils/skinkloppetScoring';
 import { RunnerStatusIndicator } from './StatusLabels';
 import { RunnerSplitCardModal } from './RunnerSplitCardModal';
 
@@ -390,6 +394,7 @@ export function SplitsAnalysisTable({
         ) : visibleClasses.map((cls) => {
           const isRogaining =
             competitionFormat === 'ROGAINING' || cls.classFormat === 'ROGAINING';
+          const isSkinkloppet = competitionFormat === 'SKINKLOPPET';
           const isForked = cls.classFormat === 'FORKED';
           const course = courses.find((c) => c.id === cls.courseId) ?? null;
           const listedForkCourses = courses.filter((item) =>
@@ -438,6 +443,12 @@ export function SplitsAnalysisTable({
                 (competitor) => competitor.validation?.rogainingPoints,
                 (competitor) => competitor.runningTimeSec
               )
+            : competitionFormat === 'SKINKLOPPET'
+              ? sortSkinkloppetResults(
+                  officialFinishers,
+                  (competitor) => competitor.guessedTimeSec,
+                  (competitor) => competitor.runningTimeSec
+                )
             : officialFinishers.sort(
                 (a, b) => (a.runningTimeSec ?? 999999) - (b.runningTimeSec ?? 999999)
               );
@@ -507,6 +518,13 @@ export function SplitsAnalysisTable({
               competitionDate,
             }
           );
+          if (isSkinkloppet) {
+            displayRows = sortSkinkloppetResults(
+              inClass,
+              (runner) => runner.guessedTimeSec,
+              (runner) => runner.runningTimeSec
+            );
+          }
 
           const controlResults = new Map<
             number,
@@ -611,6 +629,10 @@ export function SplitsAnalysisTable({
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       Rogaining · Max {Math.round((cls.rogainingMaxTimeSec ?? rogainingMaxTimeSec ?? (competitionFormat === 'ROGAINING' ? 10800 : 2700)) / 60)} min
                     </span>
+                  ) : isSkinkloppet ? (
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Skinkloppet · Minsta tidsskillnad vinner
+                    </span>
                   ) : isForked ? (
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       Gafflad ({(cls.forkCourseIds ?? []).length} var.)
@@ -682,13 +704,18 @@ export function SplitsAnalysisTable({
                             : 'w-[5.25rem] sm:w-[6.5rem]'
                         }
                       />
-                      {detailedView && !isRogaining && <col className="w-0 sm:w-24" />}
+                      {detailedView && !isRogaining && !isSkinkloppet && <col className="w-0 sm:w-24" />}
                       {isRogaining ? (
                         <>
                           <col className="w-0 sm:w-20" />
                           <col className="w-0 md:w-24" />
                           <col className="w-0 sm:w-20" />
                           <col className="w-20" />
+                        </>
+                      ) : isSkinkloppet ? (
+                        <>
+                          <col className="w-20 sm:w-24" />
+                          <col className="w-20 sm:w-24" />
                         </>
                       ) : detailedView ? (
                         <col className="w-24" />
@@ -697,7 +724,7 @@ export function SplitsAnalysisTable({
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                         <th className="py-1.5 px-1 w-8 text-center">
-                          {isRogaining ? 'Rank' : 'Plac'}
+                          {isRogaining || isSkinkloppet ? 'Rank' : 'Plac'}
                         </th>
                         <th className="py-1.5 px-2">
                           Namn / Klubb
@@ -803,7 +830,7 @@ export function SplitsAnalysisTable({
                             <ArrowDownUp className="w-2.5 h-2.5 opacity-60" />
                           </button>
                         </th>
-                        {detailedView && !isRogaining && (
+                        {detailedView && !isRogaining && !isSkinkloppet && (
                           <th className="hidden sm:table-cell py-1.5 px-2 text-right">
                             Diff
                           </th>
@@ -816,6 +843,11 @@ export function SplitsAnalysisTable({
                             <th className="hidden md:table-cell py-1.5 px-2 text-right whitespace-nowrap">Brutto</th>
                             <th className="hidden sm:table-cell py-1.5 px-2 text-right whitespace-nowrap">Avdrag</th>
                             <th className="py-1.5 px-2 text-right whitespace-nowrap">Poäng</th>
+                          </>
+                        ) : isSkinkloppet ? (
+                          <>
+                            <th className="py-1.5 px-2 text-right whitespace-nowrap">Gissad tid</th>
+                            <th className="py-1.5 px-2 text-right whitespace-nowrap">Diff</th>
                           </>
                         ) : detailedView ? (
                           <th
@@ -879,7 +911,7 @@ export function SplitsAnalysisTable({
                         const totalCols =
                           4 +
                           visibleLegColumns.length +
-                          (isRogaining ? 4 : detailedView ? 2 : 0);
+                          (isRogaining ? 4 : isSkinkloppet ? 2 : detailedView ? 2 : 0);
 
                         return (
                           <React.Fragment key={r.id}>
@@ -1135,7 +1167,7 @@ export function SplitsAnalysisTable({
                                       </span>
                                     )}
                                   </div>
-                                  {!detailedView && !isRogaining && !isForked && (
+                                  {!detailedView && !isRogaining && !isSkinkloppet && !isForked && (
                                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
                                       {formatSignedDuration(
                                         controlResult?.cumulativeDiffSec
@@ -1170,7 +1202,7 @@ export function SplitsAnalysisTable({
                               </div>
                             </td>
 
-                            {detailedView && !isRogaining && (
+                            {detailedView && !isRogaining && !isSkinkloppet && (
                               <td className="hidden sm:table-cell py-1.5 px-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                                 {diff !== null
                                   ? diff === 0
@@ -1208,6 +1240,25 @@ export function SplitsAnalysisTable({
                                   r.validation?.rogainingPoints !== null
                                     ? `${r.validation.rogainingPoints} p`
                                     : '—'}
+                                </td>
+                              </>
+                            ) : isSkinkloppet ? (
+                              <>
+                                <td className="py-1.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                  {r.guessedTimeSec != null
+                                    ? formatDurationMmSs(r.guessedTimeSec)
+                                    : '—'}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                                  {(() => {
+                                    const diff = calculateSkinkloppetDiff(
+                                      r.guessedTimeSec,
+                                      r.runningTimeSec
+                                    );
+                                    return diff === null
+                                      ? '—'
+                                      : formatDurationMmSs(diff);
+                                  })()}
                                 </td>
                               </>
                             ) : detailedView && isForked ? (

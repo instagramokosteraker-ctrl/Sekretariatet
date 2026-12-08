@@ -493,13 +493,18 @@ export function CompetitionSettingsView({
                 value={competitionFormat}
                 onChange={(e) =>
                   setCompetitionFormat(
-                    e.target.value === 'ROGAINING' ? 'ROGAINING' : 'ORIENTEERING'
+                    e.target.value === 'ROGAINING'
+                      ? 'ROGAINING'
+                      : e.target.value === 'SKINKLOPPET'
+                        ? 'SKINKLOPPET'
+                        : 'ORIENTEERING'
                   )
                 }
                 className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
                 <option value="ORIENTEERING">Orientering</option>
                 <option value="ROGAINING">Rogaining</option>
+                <option value="SKINKLOPPET">Skinkloppet</option>
               </select>
             </div>
             <div className="md:col-span-2">

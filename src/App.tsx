@@ -4772,6 +4772,7 @@ export default function App() {
               {activeTab === 'entries' && (
                 <EntriesRegistrationView
                   classes={classes}
+                  competitionFormat={competition.format ?? 'ORIENTEERING'}
                   competitors={competitors}
                   runnerDb={runnerDb}
                   clubSettings={clubSettings}
