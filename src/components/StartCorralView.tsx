@@ -1259,17 +1259,10 @@ export function StartCorralView({
         <section className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
           {[
             {
-              title: 'FÅLLA 1',
-              subtitle: 'Bli avprickad',
-              minuteFloor: currentMinuteFloor,
-              runners: falla1Runners,
-              canCheck: true,
-            },
-            {
-              title: 'FÅLLA 2',
-              subtitle: 'Få kontrollbeskrivning',
-              minuteFloor: currentMinuteFloor - 60,
-              runners: falla2Runners,
+              title: 'I skogen',
+              subtitle: '',
+              minuteFloor: currentMinuteFloor - 180,
+              runners: activeStartRunners,
               canCheck: false,
             },
             {
@@ -1280,11 +1273,18 @@ export function StartCorralView({
               canCheck: false,
             },
             {
-              title: 'I skogen',
-              subtitle: '',
-              minuteFloor: currentMinuteFloor - 180,
-              runners: activeStartRunners,
+              title: 'FÅLLA 2',
+              subtitle: 'Få kontrollbeskrivning',
+              minuteFloor: currentMinuteFloor - 60,
+              runners: falla2Runners,
               canCheck: false,
+            },
+            {
+              title: 'FÅLLA 1',
+              subtitle: 'Bli avprickad',
+              minuteFloor: currentMinuteFloor,
+              runners: falla1Runners,
+              canCheck: true,
             },
           ].map((stage) => (
             <div
