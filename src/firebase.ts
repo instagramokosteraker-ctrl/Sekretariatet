@@ -56,6 +56,7 @@ import {
 } from './services/seriesStandings';
 import { getChangedSnapshotFields } from './utils/competitorSnapshotGuard';
 import { reconcileEventorRunnerDbEntries } from './utils/eventorRunnerSync';
+import { decodeCompetitionFormat } from './utils/competitionFormat';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
   CardPunch,
@@ -289,10 +290,6 @@ function decodeControlDefinitions(value: unknown): ControlDefinition[] | undefin
       mandatory: definition.mandatory === true,
     }];
   });
-}
-
-function decodeCompetitionFormat(value: unknown): CompetitionFormat {
-  return value === 'ROGAINING' ? 'ROGAINING' : 'ORIENTEERING';
 }
 
 export enum OperationType {
