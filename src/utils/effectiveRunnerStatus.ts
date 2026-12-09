@@ -146,6 +146,19 @@ export function getCompetitionClockTimestamp(
   );
 }
 
+export function getCurrentCompetitionClockTimestamp(
+  competitionDate: string,
+  nowMs = Date.now()
+): number {
+  const stockholmNow = getStockholmDateTime(nowMs);
+  if (!stockholmNow) return nowMs;
+  return getCompetitionClockTimestamp(
+    competitionDate,
+    stockholmNow.hour * 3600 + stockholmNow.minute * 60 + stockholmNow.second,
+    nowMs
+  );
+}
+
 export function getEffectiveRunnerStatus(
   competitor: Pick<Competitor, 'status' | 'allocatedStartSec'>,
   competition: Pick<CompetitionMeta, 'date' | 'status'>,

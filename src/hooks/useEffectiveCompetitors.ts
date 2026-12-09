@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CompetitionMeta, Competitor } from '../types/sportident';
 import {
+  getCurrentCompetitionClockTimestamp,
   getScheduledStartTimestamp,
   type CompetitorWithEffectiveStatus,
   withEffectiveStatus,
@@ -24,7 +25,7 @@ export function useEffectiveCompetitors(
       return;
     }
 
-    const now = Date.now();
+    const now = getCurrentCompetitionClockTimestamp(competition.date);
     const nextStart = competitors.reduce<number | null>((nearest, competitor) => {
       if (competitor.status !== 'CHECKED') return nearest;
       const scheduledStart = getScheduledStartTimestamp(
@@ -55,7 +56,11 @@ export function useEffectiveCompetitors(
 
   return useMemo(
     () => {
-      const nowMs = controlledNowMs ?? Date.now();
+      const nowMs =
+        controlledNowMs ??
+        (competition
+          ? getCurrentCompetitionClockTimestamp(competition.date)
+          : Date.now());
       return competitors.map((competitor) => ({
         ...(competition
           ? withEffectiveStatus(competitor, competition, nowMs)

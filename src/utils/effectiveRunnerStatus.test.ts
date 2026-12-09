@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CompetitionMeta, Competitor } from '../types/sportident';
 import {
   getCompetitionClockTimestamp,
+  getCurrentCompetitionClockTimestamp,
   getEffectiveRunnerStatus,
   getScheduledStartTimestamp,
   transitionStartCorralStatus,
@@ -72,6 +73,33 @@ describe('effective runner status', () => {
         competitionClockNowMs
       )
     ).toBe('CHECKED');
+  });
+
+  it('uses the current Stockholm clock on the competition date', () => {
+    const hostNowMs = Date.parse('2026-01-17T08:59:59Z');
+    const competitionClockNowMs = getCurrentCompetitionClockTimestamp(
+      competition.date,
+      hostNowMs
+    );
+
+    expect(competitionClockNowMs).toBe(Date.parse('2026-01-15T08:59:59Z'));
+    expect(
+      getEffectiveRunnerStatus(
+        makeCompetitor(),
+        competition,
+        competitionClockNowMs
+      )
+    ).toBe('CHECKED');
+    expect(
+      getEffectiveRunnerStatus(
+        makeCompetitor(),
+        competition,
+        getCurrentCompetitionClockTimestamp(
+          competition.date,
+          Date.parse('2026-01-17T09:00:00Z')
+        )
+      )
+    ).toBe('IN_FOREST');
   });
 
   it('keeps a checked runner checked before the allocated start', () => {
