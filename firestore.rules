@@ -308,7 +308,9 @@ service cloud.firestore {
         data.zeroTimeSec is int && data.zeroTimeSec >= 0 && data.zeroTimeSec <= 86400 &&
         (
           !data.keys().hasAny(['format']) ||
-          data.format == 'ORIENTEERING' || data.format == 'ROGAINING'
+          data.format == 'ORIENTEERING' ||
+          data.format == 'ROGAINING' ||
+          data.format == 'SKINKLOPPET'
         ) &&
         (
           !data.keys().hasAny(['rogainingMaxTimeSec']) ||
