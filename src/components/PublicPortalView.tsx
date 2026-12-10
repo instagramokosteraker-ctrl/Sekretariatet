@@ -905,51 +905,7 @@ export function PublicPortalView({
               {/* Results Grouping Bar */}
               {activeTab === 'RESULTS' && (
                 <div className="flex items-center justify-between gap-2">
-                  {resultsGrouping === 'CLASS' &&
-                    raceData.competition.format !== 'ROGAINING' &&
-                    (selectedClassId === 'ALL'
-                      ? raceData.classes.some(
-                          (compClass) => compClass.classFormat !== 'ROGAINING'
-                        )
-                      : raceData.classes.some(
-                          (compClass) =>
-                            compClass.id === selectedClassId &&
-                            compClass.classFormat !== 'ROGAINING'
-                        )) && (
-                    <div
-                      className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit"
-                      role="tablist"
-                      aria-label="Resultatvy"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={!detailedResultsView}
-                        onClick={() => setDetailedResultsView(false)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                          !detailedResultsView
-                            ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                        }`}
-                      >
-                        Förenklad vy
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={detailedResultsView}
-                        onClick={() => setDetailedResultsView(true)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                          detailedResultsView
-                            ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                        }`}
-                      >
-                        Sträcka & bom
-                      </button>
-                    </div>
-                  )}
-                  <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md text-xs">
+                  <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md text-xs ml-auto">
                     <button
                       type="button"
                       onClick={() => {
@@ -1002,7 +958,7 @@ export function PublicPortalView({
                     selectedClassId={selectedClassId}
                     detailedView={detailedResultsView}
                     onDetailedViewChange={setDetailedResultsView}
-                    showViewModeControls={false}
+                    showViewModeControls
                     onSelectClassId={(id) => {
                       setSelectedClassId(id);
                       setSelectedClubName(null);
@@ -1175,6 +1131,11 @@ export function PublicPortalView({
                                 <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-950/30">
                                   <th className="py-2 pl-3 pr-2 w-16 font-mono">Nr-lapp</th>
                                   <th className="py-2 px-2.5">Namn / Klubb</th>
+                                  {raceData.competition.format === 'SKINKLOPPET' && (
+                                    <th className="py-2 px-2 text-right font-mono whitespace-nowrap">
+                                      Gissad tid
+                                    </th>
+                                  )}
                                   <th className="py-2 pl-2.5 pr-3 text-right font-mono w-24">Starttid</th>
                                 </tr>
                               </thead>
@@ -1210,6 +1171,13 @@ export function PublicPortalView({
                                           </span>
                                         )}
                                       </td>
+                                      {raceData.competition.format === 'SKINKLOPPET' && (
+                                        <td className="py-1.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                          {r.guessedTimeSec != null
+                                            ? formatDurationMmSs(r.guessedTimeSec)
+                                            : '—'}
+                                        </td>
+                                      )}
                                       <td className="py-1.5 pl-2.5 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                                         {startClock}
                                       </td>

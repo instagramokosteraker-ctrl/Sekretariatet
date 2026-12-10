@@ -26,6 +26,7 @@ const competitor: Competitor = {
   startTimeSec: 36005,
   finishTimeSec: null,
   runningTimeSec: null,
+  guessedTimeSec: 3090,
   lastSeenControl: 1,
   lastSeenTimeSec: 36100,
   readoutAt: null,
@@ -67,6 +68,7 @@ describe('public result projection', () => {
       status: 'IN_FOREST',
       allocatedStartSec: 36000,
       startTimeSec: 36005,
+      guessedTimeSec: 3090,
     });
     expect(projection.radioSplits).toEqual(competitor.radioSplits);
     expect(projection).not.toHaveProperty('siNumber');

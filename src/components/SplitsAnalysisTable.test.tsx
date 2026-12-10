@@ -72,6 +72,28 @@ const runner: CompetitorWithEffectiveStatus = {
 };
 
 describe('SplitsAnalysisTable', () => {
+  it('uses the same result-view controls in both secretariat and public layouts', () => {
+    const standardClass: CompClass = {
+      ...forkedClass,
+      classFormat: undefined,
+      forkCourseIds: undefined,
+      courseId: 'orange-1',
+    };
+    const markup = renderToStaticMarkup(
+      <SplitsAnalysisTable
+        classes={[standardClass]}
+        courses={courses}
+        competitors={[runner]}
+        selectedClassId="ALL"
+        onSelectClassId={() => {}}
+        showViewModeControls
+      />
+    );
+
+    expect(markup).toContain('Förenklad vy');
+    expect(markup).toContain('Sträcka &amp; bom');
+  });
+
   it('shows fork controls and each runner’s elapsed passage times in detailed view', () => {
     const markup = renderToStaticMarkup(
       <SplitsAnalysisTable
