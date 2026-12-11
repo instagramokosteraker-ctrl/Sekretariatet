@@ -81,6 +81,10 @@ import {
   type UsbStationMode,
 } from './services/sportidentWebSerial';
 import {
+  sportidentReaderBt,
+  type ReaderBtConnectionStatus,
+} from './services/sportidentReaderBt';
+import {
   offlineReadoutQueue,
   type OfflineQueueSnapshot,
   type ReadoutDeliveryResult,
@@ -1198,6 +1202,8 @@ export default function App() {
   const [serialStatus, setSerialStatus] = useState<SerialConnectionStatus>(() =>
     sportidentSerial.getStatus()
   );
+  const [readerBtStatus, setReaderBtStatus] =
+    useState<ReaderBtConnectionStatus>(() => sportidentReaderBt.getStatus());
   const [frameLogs, setFrameLogs] = useState<RawSIFrameLog[]>([]);
   const [inspectHexTarget, setInspectHexTarget] = useState<string | null>(null);
 
@@ -1761,6 +1767,29 @@ export default function App() {
       unsubRegCard();
     };
   }, [appendFrameLog, submitFullReadoutToServer, submitOnlinePunchToServer]);
+
+  useEffect(() => {
+    const unsubStatus = sportidentReaderBt.onStatusChange(setReaderBtStatus);
+    const unsubRegCard = sportidentReaderBt.onRegistrationCard(
+      (siNumber, cardSeries) => {
+        setCapturedCard({
+          siNumber,
+          cardSeries,
+          capturedAt: Date.now(),
+          mode: 'REGISTRATION',
+        });
+        setActiveTab('entries');
+        if (soundEnabledRef.current) {
+          playMeosFeedbackTone('registration');
+        }
+      }
+    );
+
+    return () => {
+      unsubStatus();
+      unsubRegCard();
+    };
+  }, []);
 
   const applySnapshot = useCallback((snap: MeosAppState) => {
     const hasFirestoreIdentity = Boolean(firebaseUserUid || auth.currentUser);
@@ -4798,6 +4827,14 @@ export default function App() {
                       ? () => setActiveTab('hardware')
                       : undefined
                   }
+                  readerBtStatus={readerBtStatus}
+                  onConnectReaderBt={async () => {
+                    await sportidentReaderBt.connect();
+                  }}
+                  onDisconnectReaderBt={async () => {
+                    await sportidentReaderBt.disconnect();
+                  }}
+                  onClearReaderBtError={() => sportidentReaderBt.clearError()}
                   capturedCard={capturedCard}
                   onSimulateCardScanForEntry={() => {
                     const enteredSet = new Set(competitors.map((c) => c.siNumber));

@@ -34,6 +34,11 @@ import type {
   CompetitorDeletionImpact,
   CompetitorDeletionReasonCode,
 } from '../utils/competitorDeletion';
+import type { ReaderBtConnectionStatus } from '../services/sportidentReaderBt';
+import {
+  ReaderBtErrorBanner,
+  ReaderBtStationButton,
+} from './ReaderBtStationButton';
 
 function formatRunnerSource(source: RunnerDbSource): string {
   switch (source) {
@@ -62,6 +67,10 @@ interface EntriesRegistrationViewProps {
   onTriggerStationBeep: () => Promise<void>;
   onClearUsbError: () => void;
   onOpenHardwareSettings?: () => void;
+  readerBtStatus: ReaderBtConnectionStatus;
+  onConnectReaderBt: () => Promise<void>;
+  onDisconnectReaderBt: () => Promise<void>;
+  onClearReaderBtError: () => void;
   capturedCard: {
     siNumber: number;
     cardSeries: SICardSeries;
@@ -97,6 +106,10 @@ export function EntriesRegistrationView({
   onTriggerStationBeep,
   onClearUsbError,
   onOpenHardwareSettings,
+  readerBtStatus,
+  onConnectReaderBt,
+  onDisconnectReaderBt,
+  onClearReaderBtError,
   capturedCard,
   onSimulateCardScanForEntry,
   onCreateCompetitor,
@@ -520,6 +533,14 @@ export function EntriesRegistrationView({
             onTriggerBeep={onTriggerStationBeep}
             onClearError={onClearUsbError}
             onOpenHardwareSettings={onOpenHardwareSettings}
+            connectLabel="Anslut SI USB"
+          />
+
+          <ReaderBtStationButton
+            status={readerBtStatus}
+            roleLabel="Anmälan"
+            onConnect={onConnectReaderBt}
+            onDisconnect={onDisconnectReaderBt}
           />
 
           <button
@@ -537,6 +558,11 @@ export function EntriesRegistrationView({
         onConnectWebUsb={onConnectWebUsb}
         onClearError={onClearUsbError}
         onOpenHardwareSettings={onOpenHardwareSettings}
+      />
+
+      <ReaderBtErrorBanner
+        status={readerBtStatus}
+        onClearError={onClearReaderBtError}
       />
 
       {/* MeOS Direct Entry Card */}

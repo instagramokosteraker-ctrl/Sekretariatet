@@ -25,6 +25,7 @@ export interface UsbStationControlProps {
   onTriggerBeep: () => Promise<void>;
   onClearError: () => void;
   onOpenHardwareSettings?: () => void;
+  connectLabel?: string;
 }
 
 export function UsbStationBar({
@@ -38,6 +39,7 @@ export function UsbStationBar({
   onTriggerBeep,
   onClearError,
   onOpenHardwareSettings,
+  connectLabel = 'Anslut SI-station',
 }: UsbStationControlProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -77,7 +79,7 @@ export function UsbStationBar({
         >
           <Usb className="w-3.5 h-3.5 shrink-0" />
           <span>
-            {serialStatus.connecting ? 'Ansluter SI-station...' : 'Anslut SI-station'}
+            {serialStatus.connecting ? 'Ansluter SI-station...' : connectLabel}
           </span>
         </button>
       </div>
