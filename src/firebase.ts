@@ -57,6 +57,11 @@ import {
 import { getChangedSnapshotFields } from './utils/competitorSnapshotGuard';
 import { reconcileEventorRunnerDbEntries } from './utils/eventorRunnerSync';
 import { decodeCompetitionFormat } from './utils/competitionFormat';
+import {
+  createRawPayloadDigest,
+  matchesExactReplayOwner,
+  matchesRawPayloadIdentity,
+} from './utils/readoutIdentity';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
   CardPunch,
@@ -6897,9 +6902,13 @@ export async function submitReadoutToFirestore(
     punchCodes: punches.map((punch) => punch.code),
     punchTimes: punches.map((punch) => punch.timeSec),
     rawHex: (readout.rawHex || '').slice(0, 2000),
+    rawPayloadDigest: await createRawPayloadDigest(readout.rawHex ?? ''),
     createdAt: serverTimestamp(),
   };
-  const receiptMatchesPayload = (receipt: Record<string, unknown>): boolean =>
+  const receiptMatchesPayload = (
+    receipt: Record<string, unknown>,
+    expectedCompetitorId?: string
+  ): boolean =>
     receipt.siNumber === siNumber &&
     receipt.cardSeries === readout.cardSeries &&
     receipt.stationCode === commonReceipt.stationCode &&
@@ -6908,7 +6917,12 @@ export async function submitReadoutToFirestore(
     receipt.finishTimeSec === commonReceipt.finishTimeSec &&
     JSON.stringify(receipt.punchCodes) === JSON.stringify(commonReceipt.punchCodes) &&
     JSON.stringify(receipt.punchTimes) === JSON.stringify(commonReceipt.punchTimes) &&
-    receipt.rawHex === commonReceipt.rawHex;
+    matchesRawPayloadIdentity(
+      receipt,
+      readout.rawHex ?? '',
+      commonReceipt.rawPayloadDigest
+    ) &&
+    matchesExactReplayOwner(receipt, expectedCompetitorId);
 
   if (
     autoCreatedFromRunnerDb &&
@@ -6940,6 +6954,7 @@ export async function submitReadoutToFirestore(
             punchCodes: commonReceipt.punchCodes,
             punchTimes: commonReceipt.punchTimes,
             rawHex: commonReceipt.rawHex,
+            rawPayloadDigest: commonReceipt.rawPayloadDigest,
             expectedRunnerDb: {
               fullName: runnerDbMatch.fullName,
               club: runnerDbMatch.club,
@@ -7065,6 +7080,7 @@ export async function submitReadoutToFirestore(
           punchCodes: commonReceipt.punchCodes,
           punchTimes: commonReceipt.punchTimes,
           rawHex: commonReceipt.rawHex,
+          rawPayloadDigest: commonReceipt.rawPayloadDigest,
           result: {
             status: updatedCompetitor.status,
             checkTimeSec: encodeNullableSec(updatedCompetitor.checkTimeSec),
@@ -7149,7 +7165,7 @@ export async function submitReadoutToFirestore(
     const competitionData = competitionSnap.data();
     if (receiptSnap.exists()) {
       const receipt = receiptSnap.data();
-      if (!receiptMatchesPayload(receipt)) {
+      if (!receiptMatchesPayload(receipt, runner?.id)) {
         throw new Error('Readout-ID:t används för en annan avläsning.');
       }
       return {
@@ -7284,6 +7300,7 @@ export async function saveDirectCompetitionEntryToFirestore(params: {
       finishTimeSec?: number | null;
       punches?: CardPunch[];
       rawHex?: string;
+      rawPayloadDigest?: string;
     };
   };
   competitors: Competitor[];
@@ -7365,6 +7382,10 @@ export async function saveDirectCompetitionEntryToFirestore(params: {
     ? pendingReadout.punches.slice(0, 192).map((punch) => ({ ...punch }))
     : [];
   const pendingStationCode = pendingReadout?.stationCode;
+  const pendingRawPayloadDigest = pendingReadout
+    ? pendingReadout.rawPayloadDigest ??
+      (await createRawPayloadDigest(pendingReadout.rawHex ?? ''))
+    : undefined;
   const readoutReceiptPromotion = pendingReadout && pendingReadoutId
     ? {
         clientReadoutId: pendingReadoutId,
@@ -7381,6 +7402,7 @@ export async function saveDirectCompetitionEntryToFirestore(params: {
         punchCodes: rawPunches.map((punch) => punch.code),
         punchTimes: rawPunches.map((punch) => punch.timeSec),
         rawHex: (pendingReadout.rawHex || '').slice(0, 2000),
+        rawPayloadDigest: pendingRawPayloadDigest,
       }
     : undefined;
   const allocatedStartSec = params.payload.allocatedStartSec ?? null;

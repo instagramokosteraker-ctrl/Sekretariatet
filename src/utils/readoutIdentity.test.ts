@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createRawPayloadDigest,
   logicalFingerprint,
+  matchesExactReplayOwner,
+  matchesRawPayloadIdentity,
   normalizeReadoutTime,
   resolveReceiptOwner,
   UNOWNED_RECEIPT_OWNER,
@@ -141,5 +144,96 @@ describe('readout identity primitives', () => {
     });
 
     expect(unowned).not.toBe(owned);
+  });
+
+  it('matches a full raw payload through its digest and stored prefix', async () => {
+    const rawHex = 'AB'.repeat(1200);
+    const digest = await createRawPayloadDigest(rawHex);
+
+    expect(
+      matchesRawPayloadIdentity(
+        {
+          rawHex: rawHex.slice(0, 2000),
+          rawPayloadDigest: digest,
+        },
+        rawHex,
+        digest
+      )
+    ).toBe(true);
+  });
+
+  it('rejects a different raw payload with the same stored prefix', async () => {
+    const rawHex = 'AB'.repeat(1200);
+    const different = `${rawHex.slice(0, 2000)}CD`;
+    const storedDigest = await createRawPayloadDigest(rawHex);
+    const differentDigest = await createRawPayloadDigest(different);
+
+    expect(
+      matchesRawPayloadIdentity(
+        {
+          rawHex: rawHex.slice(0, 2000),
+          rawPayloadDigest: storedDigest,
+        },
+        rawHex,
+        differentDigest
+      )
+    ).toBe(false);
+  });
+
+  it('falls back to exact rawHex for legacy receipts without a digest', () => {
+    expect(
+      matchesRawPayloadIdentity(
+        { rawHex: '010203' },
+        '010203'
+      )
+    ).toBe(true);
+    expect(
+      matchesRawPayloadIdentity(
+        { rawHex: '010203' },
+        '010204'
+      )
+    ).toBe(false);
+  });
+
+  it('validates exact replay owner for reassigned and unowned receipts', () => {
+    expect(
+      matchesExactReplayOwner(
+        {
+          status: 'PROCESSED',
+          currentCompetitorId: 'cmp_current',
+          competitorId: 'cmp_original',
+        },
+        'cmp_current'
+      )
+    ).toBe(true);
+    expect(
+      matchesExactReplayOwner(
+        {
+          status: 'PROCESSED',
+          currentCompetitorId: 'cmp_current',
+          competitorId: 'cmp_original',
+        },
+        'cmp_original'
+      )
+    ).toBe(false);
+    expect(
+      matchesExactReplayOwner(
+        {
+          status: 'PROCESSED',
+          currentCompetitorId: 'cmp_current',
+          competitorId: 'cmp_original',
+        }
+      )
+    ).toBe(false);
+    expect(
+      matchesExactReplayOwner(
+        {
+          status: 'UNKNOWN',
+          currentCompetitorId: '',
+          competitorId: '',
+        },
+        'cmp_new'
+      )
+    ).toBe(true);
   });
 });

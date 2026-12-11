@@ -4,6 +4,14 @@ import {
   createPublicResultDocumentFromFirestore,
   projectPublicCourseSplits,
 } from '../utils/publicResultProjection';
+import {
+  isRawPayloadDigest,
+  logicalFingerprint,
+  matchesExactReplayOwner,
+  matchesRawPayloadIdentity,
+  resolveReceiptOwner,
+  UNOWNED_RECEIPT_OWNER,
+} from '../utils/readoutIdentity';
 
 export interface ReadoutAutoCreateActor {
   uid: string;
@@ -20,6 +28,7 @@ export interface ReadoutAutoCreateInput {
   punchCodes: number[];
   punchTimes: number[];
   rawHex: string;
+  rawPayloadDigest?: string;
   expectedRunnerDb: {
     fullName: string;
     club: string;
@@ -106,6 +115,8 @@ function validateInput(value: unknown): ReadoutAutoCreateInput {
     input.punchTimes.some((time) => !isBoundedInteger(time, 0, 86400)) ||
     typeof input.rawHex !== 'string' ||
     input.rawHex.length > 2000 ||
+    (input.rawPayloadDigest !== undefined &&
+      !isRawPayloadDigest(input.rawPayloadDigest)) ||
     typeof expected.fullName !== 'string' ||
     !expected.fullName.trim() ||
     expected.fullName.length > 120 ||
@@ -138,6 +149,9 @@ function validateInput(value: unknown): ReadoutAutoCreateInput {
     punchCodes: input.punchCodes,
     punchTimes: input.punchTimes,
     rawHex: input.rawHex,
+    ...(input.rawPayloadDigest !== undefined
+      ? { rawPayloadDigest: input.rawPayloadDigest }
+      : {}),
     expectedRunnerDb: {
       fullName: expected.fullName,
       club: expected.club,
@@ -176,27 +190,71 @@ function receiptMatchesPayload(
     receipt.finishTimeSec === input.finishTimeSec &&
     JSON.stringify(receipt.punchCodes) === JSON.stringify(input.punchCodes) &&
     JSON.stringify(receipt.punchTimes) === JSON.stringify(input.punchTimes) &&
-    receipt.rawHex === input.rawHex
+    matchesRawPayloadIdentity(
+      receipt,
+      input.rawHex,
+      input.rawPayloadDigest
+    ) &&
+    matchesExactReplayOwner(receipt, input.competitorId)
   );
 }
 
-function receiptMatchesLogicalPayload(
+export function receiptMatchesLogicalPayload(
   receipt: Record<string, unknown>,
   input: ReadoutAutoCreateInput,
-  actorUid: string
+  actorUid: string,
+  competitionId: string
 ): boolean {
-  return (
-    receipt.ownerUid === actorUid &&
-    receipt.siNumber === input.siNumber &&
-    receipt.cardSeries === input.cardSeries &&
-    receipt.stationCode === input.stationCode &&
-    receipt.checkTimeSec === input.checkTimeSec &&
-    receipt.startTimeSec === input.startTimeSec &&
-    receipt.finishTimeSec === input.finishTimeSec &&
-    JSON.stringify(receipt.punchCodes) === JSON.stringify(input.punchCodes) &&
-    JSON.stringify(receipt.punchTimes) === JSON.stringify(input.punchTimes) &&
-    receipt.rawHex === input.rawHex
-  );
+  if (
+    receipt.ownerUid !== actorUid ||
+    typeof receipt.siNumber !== 'number' ||
+    typeof receipt.cardSeries !== 'string' ||
+    !Array.isArray(receipt.punchCodes) ||
+    !Array.isArray(receipt.punchTimes)
+  ) {
+    return false;
+  }
+
+  const receiptOwner = resolveReceiptOwner(receipt);
+  const inputOwner = resolveReceiptOwner({ competitorId: input.competitorId });
+  const ownerMatches =
+    receiptOwner === UNOWNED_RECEIPT_OWNER ||
+    receiptOwner === inputOwner;
+  if (!ownerMatches) return false;
+
+  try {
+    const receiptFingerprint = logicalFingerprint({
+      competitionId,
+      competitorId:
+        receiptOwner === UNOWNED_RECEIPT_OWNER
+          ? UNOWNED_RECEIPT_OWNER
+          : receiptOwner,
+      siNumber: receipt.siNumber,
+      cardSeries: receipt.cardSeries,
+      checkTimeSec: receipt.checkTimeSec as number | null,
+      startTimeSec: receipt.startTimeSec as number | null,
+      finishTimeSec: receipt.finishTimeSec as number | null,
+      punchCodes: receipt.punchCodes,
+      punchTimes: receipt.punchTimes,
+    });
+    const inputFingerprint = logicalFingerprint({
+      competitionId,
+      competitorId:
+        receiptOwner === UNOWNED_RECEIPT_OWNER
+          ? UNOWNED_RECEIPT_OWNER
+          : inputOwner,
+      siNumber: input.siNumber,
+      cardSeries: input.cardSeries,
+      checkTimeSec: input.checkTimeSec,
+      startTimeSec: input.startTimeSec,
+      finishTimeSec: input.finishTimeSec,
+      punchCodes: input.punchCodes,
+      punchTimes: input.punchTimes,
+    });
+    return receiptFingerprint === inputFingerprint;
+  } catch {
+    return false;
+  }
 }
 
 export async function createReadoutCompetitorFromRunnerDb(
@@ -236,6 +294,9 @@ export async function createReadoutCompetitorFromRunnerDb(
     punchCodes: input.punchCodes,
     punchTimes: input.punchTimes,
     rawHex: input.rawHex,
+    ...(input.rawPayloadDigest !== undefined
+      ? { rawPayloadDigest: input.rawPayloadDigest }
+      : {}),
   };
 
   return firestore.runTransaction(async (transaction) => {
@@ -262,7 +323,6 @@ export async function createReadoutCompetitorFromRunnerDb(
         competitionRef
           .collection('readoutReceipts')
           .where('siNumber', '==', input.siNumber)
-          .where('rawHex', '==', input.rawHex)
       ),
     ]);
 
@@ -285,7 +345,12 @@ export async function createReadoutCompetitorFromRunnerDb(
       const matchingPayloadReceipt = payloadReceiptsSnapshot.docs.find(
         (snapshot) =>
           snapshot.id !== receiptId &&
-          receiptMatchesLogicalPayload(snapshot.data() ?? {}, input, actorUid)
+          receiptMatchesLogicalPayload(
+            snapshot.data() ?? {},
+            input,
+            actorUid,
+            competitionId
+          )
       );
       if (matchingPayloadReceipt) {
         const existingReceipt = matchingPayloadReceipt.data() ?? {};
@@ -299,12 +364,9 @@ export async function createReadoutCompetitorFromRunnerDb(
         }
         if (
           existingReceipt.status === 'PROCESSED' &&
-          typeof existingReceipt.competitorId === 'string'
+          resolveReceiptOwner(existingReceipt) !== UNOWNED_RECEIPT_OWNER
         ) {
-          const currentCompetitorId =
-            typeof existingReceipt.currentCompetitorId === 'string'
-              ? existingReceipt.currentCompetitorId
-              : existingReceipt.competitorId;
+          const currentCompetitorId = resolveReceiptOwner(existingReceipt);
           const existingCompetitor = competitorsSnapshot.docs
             .find((snapshot) => snapshot.id === currentCompetitorId)
             ?.data();
@@ -337,7 +399,7 @@ export async function createReadoutCompetitorFromRunnerDb(
       }
       if (
         existingReceipt.status !== 'PROCESSED' ||
-        existingReceipt.competitorId !== input.competitorId ||
+        !matchesExactReplayOwner(existingReceipt, input.competitorId) ||
         !competitorSnapshot.exists
       ) {
         throw new ReadoutAutoCreateError(409, 'Processed readout receipt is inconsistent.');
@@ -346,7 +408,7 @@ export async function createReadoutCompetitorFromRunnerDb(
       const existingAssignment = assignmentSnapshot.data() ?? {};
       if (
         existingCompetitor.competitionId !== competitionId ||
-        existingCompetitor.competitorId !== input.competitorId ||
+        !matchesExactReplayOwner(existingReceipt, input.competitorId) ||
         existingCompetitor.siNumber !== input.siNumber ||
         existingCompetitor.cardSeries !== input.cardSeries ||
         existingCompetitor.ownerUid !== actorUid ||
@@ -362,10 +424,13 @@ export async function createReadoutCompetitorFromRunnerDb(
       ) {
         throw new ReadoutAutoCreateError(409, 'Processed readout identity is inconsistent.');
       }
-      const currentCompetitorId =
-        typeof existingReceipt.currentCompetitorId === 'string'
-          ? existingReceipt.currentCompetitorId
-          : input.competitorId;
+      const currentCompetitorId = resolveReceiptOwner(existingReceipt);
+      if (currentCompetitorId === UNOWNED_RECEIPT_OWNER) {
+        throw new ReadoutAutoCreateError(
+          409,
+          'Processed readout receipt has no valid owner.'
+        );
+      }
       const currentCompetitor = competitorsSnapshot.docs
         .find((snapshot) => snapshot.id === currentCompetitorId)
         ?.data();

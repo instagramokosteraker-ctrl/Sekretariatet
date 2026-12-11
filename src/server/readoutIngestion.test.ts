@@ -165,7 +165,7 @@ emulatorDescribe('ingestReadout', () => {
     }
   });
 
-  it('keeps exact duplicate detection and resolves the duplicate to the receipt current owner', async () => {
+  it('does not treat a reassigned receipt as a duplicate for the original owner', async () => {
     const fixture = await seedReadout();
     const originalReceiptId = `ro_original_${randomUUID().replace(/-/g, '')}`;
     const currentCompetitorId = `cmp_corrected_${randomUUID().replace(/-/g, '')}`;
@@ -180,12 +180,12 @@ emulatorDescribe('ingestReadout', () => {
       );
 
       expect(result).toMatchObject({
-        status: 'DUPLICATE',
-        competitorId: currentCompetitorId,
-        duplicateReceiptId: originalReceiptId,
+        status: 'PROCESSED',
+        competitorId: fixture.competitorId,
         replayed: false,
       });
-      expect((await fixture.receiptRef.get()).exists).toBe(false);
+      expect((await fixture.receiptRef.get()).exists).toBe(true);
+      expect((await fixture.receiptCollection.get()).size).toBe(2);
     } finally {
       await fixture.cleanup();
     }
@@ -293,6 +293,51 @@ emulatorDescribe('ingestReadout', () => {
           { ...fixture.input, rawHex: 'different-payload' }
         )
       ).rejects.toThrow('already used for another readout');
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('rejects same-receipt-ID replay for a different current owner', async () => {
+    const fixture = await seedReadout();
+    const currentCompetitorId = `cmp_current_${randomUUID().replace(/-/g, '')}`;
+    try {
+      await fixture.addProcessedReceipt(fixture.receiptId, currentCompetitorId);
+      await expect(
+        ingestReadout(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.receiptId,
+          fixture.input
+        )
+      ).rejects.toThrow('already used for another readout');
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('accepts same-receipt-ID replay for the reassigned current owner', async () => {
+    const fixture = await seedReadout();
+    const currentCompetitorId = `cmp_current_${randomUUID().replace(/-/g, '')}`;
+    try {
+      await fixture.addProcessedReceipt(fixture.receiptId, currentCompetitorId);
+      const result = await ingestReadout(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.receiptId,
+        {
+          ...fixture.input,
+          competitorId: currentCompetitorId,
+        }
+      );
+
+      expect(result).toMatchObject({
+        status: 'PROCESSED',
+        competitorId: currentCompetitorId,
+        replayed: true,
+      });
     } finally {
       await fixture.cleanup();
     }

@@ -8,6 +8,11 @@ import {
   createPublicResultDocumentFromFirestore,
   projectPublicCourseSplits,
 } from '../utils/publicResultProjection';
+import {
+  isRawPayloadDigest,
+  matchesExactReplayOwner,
+  matchesRawPayloadIdentity,
+} from '../utils/readoutIdentity';
 
 export interface ReadoutIngestionActor {
   uid: string;
@@ -24,6 +29,7 @@ export interface ReadoutIngestionInput {
   punchCodes: number[];
   punchTimes: number[];
   rawHex: string;
+  rawPayloadDigest?: string;
   result: {
     status: 'OK' | 'MP';
     checkTimeSec: number;
@@ -95,6 +101,8 @@ function validateInput(value: unknown): ReadoutIngestionInput {
     input.punchTimes.some((time) => !isBoundedInteger(time, 0, 86400)) ||
     typeof input.rawHex !== 'string' ||
     input.rawHex.length > 2000 ||
+    (input.rawPayloadDigest !== undefined &&
+      !isRawPayloadDigest(input.rawPayloadDigest)) ||
     (candidate.status !== 'OK' && candidate.status !== 'MP') ||
     !isBoundedInteger(candidate.checkTimeSec, -1, 86400) ||
     !isBoundedInteger(candidate.startTimeSec, -1, 86400) ||
@@ -117,6 +125,9 @@ function validateInput(value: unknown): ReadoutIngestionInput {
     punchCodes: input.punchCodes,
     punchTimes: input.punchTimes,
     rawHex: input.rawHex,
+    ...(input.rawPayloadDigest !== undefined
+      ? { rawPayloadDigest: input.rawPayloadDigest }
+      : {}),
     result: {
       status: candidate.status,
       checkTimeSec: candidate.checkTimeSec,
@@ -142,7 +153,12 @@ function receiptMatchesPayload(
     receipt.finishTimeSec === input.finishTimeSec &&
     JSON.stringify(receipt.punchCodes) === JSON.stringify(input.punchCodes) &&
     JSON.stringify(receipt.punchTimes) === JSON.stringify(input.punchTimes) &&
-    receipt.rawHex === input.rawHex
+    matchesRawPayloadIdentity(
+      receipt,
+      input.rawHex,
+      input.rawPayloadDigest
+    ) &&
+    matchesExactReplayOwner(receipt, input.competitorId)
   );
 }
 
@@ -236,11 +252,27 @@ export async function ingestReadout(
       throw new ReadoutIngestionError(409, 'The selected competitor no longer has this SI number.');
     }
 
-    const matchingReceiptsSnapshot = await transaction.get(
-      receiptCollection.where('competitorId', '==', input.competitorId)
+    const [originalOwnerReceiptsSnapshot, currentOwnerReceiptsSnapshot] =
+      await Promise.all([
+        transaction.get(
+          receiptCollection.where('competitorId', '==', input.competitorId)
+        ),
+        transaction.get(
+          receiptCollection.where(
+            'currentCompetitorId',
+            '==',
+            input.competitorId
+          )
+        ),
+      ]);
+    const matchingReceipts = new Map(
+      [
+        ...originalOwnerReceiptsSnapshot.docs,
+        ...currentOwnerReceiptsSnapshot.docs,
+      ].map((snapshot) => [snapshot.id, snapshot] as const)
     );
     const receiptCandidates: ReadoutReceiptDuplicateCandidate[] =
-      matchingReceiptsSnapshot.docs.map((snapshot) => {
+      [...matchingReceipts.values()].map((snapshot) => {
         const receipt = snapshot.data();
         return {
           id: snapshot.id,
@@ -249,25 +281,29 @@ export async function ingestReadout(
           currentCompetitorId: receipt.currentCompetitorId,
           siNumber: receipt.siNumber,
           cardSeries: receipt.cardSeries,
+          checkTimeSec: receipt.checkTimeSec,
           startTimeSec: receipt.startTimeSec,
           finishTimeSec: receipt.finishTimeSec,
           punchCodes: receipt.punchCodes,
           punchTimes: receipt.punchTimes,
-          rawHex: receipt.rawHex,
         };
       });
     const duplicateReceiptId = findExactProcessedReadoutDuplicateId(
       receiptCandidates,
       receiptId,
       {
+        competitionId,
         competitorId: input.competitorId,
         siNumber: input.siNumber,
         cardSeries: input.cardSeries,
+        checkTimeSec: input.checkTimeSec,
         startTimeSec: input.startTimeSec,
         finishTimeSec: input.finishTimeSec,
         punchCodes: input.punchCodes,
         punchTimes: input.punchTimes,
-        rawHex: input.rawHex,
+        ...(input.rawPayloadDigest !== undefined
+          ? { rawPayloadDigest: input.rawPayloadDigest }
+          : {}),
       }
     );
     if (duplicateReceiptId) {

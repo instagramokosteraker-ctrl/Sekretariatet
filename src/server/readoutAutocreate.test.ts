@@ -141,6 +141,43 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
         replayed: false,
       });
 
+      it('handles concurrent logical autocreate attempts without creating a duplicate competitor', async () => {
+        const fixture = await seedReadout();
+        const secondReceiptId = `ro_${randomUUID().replace(/-/g, '')}`;
+        try {
+          const results = await Promise.all([
+            createReadoutCompetitorFromRunnerDb(
+              firestore,
+              { uid: fixture.actorUid },
+              fixture.competitionId,
+              fixture.receiptId,
+              fixture.request
+            ),
+            createReadoutCompetitorFromRunnerDb(
+              firestore,
+              { uid: fixture.actorUid },
+              fixture.competitionId,
+              secondReceiptId,
+              fixture.request
+            ),
+          ]);
+
+          expect(results.map((result) => result.status)).toEqual([
+            'PROCESSED',
+            'PROCESSED',
+          ]);
+          expect(results.filter((result) => result.replayed)).toHaveLength(1);
+          expect(results.filter((result) => !result.replayed)).toHaveLength(1);
+          expect((await fixture.competitorRef.get()).exists).toBe(true);
+          expect((await fixture.competitionRef.get()).data()?.competitorCount).toBe(1);
+          expect(
+            (await fixture.competitionRef.collection('readoutReceipts').get()).size
+          ).toBe(1);
+        } finally {
+          await fixture.cleanup();
+        }
+      });
+
       const [competition, competitor, assignment, receipt] = await Promise.all([
         fixture.competitionRef.get(),
         fixture.competitorRef.get(),
@@ -196,6 +233,22 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
         fixture.request
       );
       expect(logicalReplay).toMatchObject({
+        status: 'PROCESSED',
+        competitorId: fixture.competitorId,
+        bib: result.bib,
+        replayed: true,
+      });
+      const readerBtLogicalReplay = await createReadoutCompetitorFromRunnerDb(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        `ro_${randomUUID().replace(/-/g, '')}`,
+        {
+          ...fixture.request,
+          rawHex: 'reader-bt-raw-payload',
+        }
+      );
+      expect(readerBtLogicalReplay).toMatchObject({
         status: 'PROCESSED',
         competitorId: fixture.competitorId,
         bib: result.bib,

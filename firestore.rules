@@ -2237,6 +2237,12 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Logical readout keys are backend-only reservation documents.
+      // Admin SDK / trusted backend transactions bypass these rules.
+      match /logicalReadoutKeys/{keyHash} {
+        allow read, write: if false;
+      }
+
       match /readoutCorrections/{operationId} {
         allow get, list: if isVerifiedUser() &&
           isValidId(competitionId) &&

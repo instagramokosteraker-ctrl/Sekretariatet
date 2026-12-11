@@ -1,6 +1,11 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { SI_CARD_ASSIGNMENT_SCHEMA_VERSION } from '../types/sportident';
 import { createPublicResultDocumentFromFirestore } from '../utils/publicResultProjection';
+import {
+  isRawPayloadDigest,
+  matchesExactReplayOwner,
+  matchesRawPayloadIdentity,
+} from '../utils/readoutIdentity';
 
 export interface CompetitorCreationActor {
   uid: string;
@@ -44,6 +49,7 @@ export interface ReadoutReceiptPromotionInput {
   punchCodes: number[];
   punchTimes: number[];
   rawHex: string;
+  rawPayloadDigest?: string;
 }
 
 export interface CompetitorCreationResult {
@@ -212,7 +218,9 @@ function validateReadoutReceiptPromotion(
     input.punchCodes.some((code) => !isBoundedInteger(code, 1, 999)) ||
     input.punchTimes.some((time) => !isBoundedInteger(time, 0, 86400)) ||
     typeof input.rawHex !== 'string' ||
-    input.rawHex.length > 2000
+    input.rawHex.length > 2000 ||
+    (input.rawPayloadDigest !== undefined &&
+      !isRawPayloadDigest(input.rawPayloadDigest))
   ) {
     throw new CompetitorCreationError(400, 'Readout receipt data is invalid.');
   }
@@ -225,6 +233,9 @@ function validateReadoutReceiptPromotion(
     punchCodes: input.punchCodes.map((code) => Number(code)),
     punchTimes: input.punchTimes.map((time) => Number(time)),
     rawHex: input.rawHex,
+    ...(input.rawPayloadDigest !== undefined
+      ? { rawPayloadDigest: input.rawPayloadDigest }
+      : {}),
   };
 }
 
@@ -366,7 +377,12 @@ export async function createCompetitorWithAssignment(
           JSON.stringify(readoutReceiptPromotion.punchCodes) ||
         JSON.stringify(receipt?.punchTimes) !==
           JSON.stringify(readoutReceiptPromotion.punchTimes) ||
-        receipt?.rawHex !== readoutReceiptPromotion.rawHex
+        !matchesRawPayloadIdentity(
+          receipt ?? {},
+          readoutReceiptPromotion.rawHex,
+          readoutReceiptPromotion.rawPayloadDigest
+        ) ||
+        !matchesExactReplayOwner(receipt ?? {}, '')
       ) {
         throw new CompetitorCreationError(
           409,
