@@ -1220,8 +1220,10 @@ export default function App() {
   useEffect(() => {
     if (activeTab === 'entries') {
       sportidentSerial.setUsbMode('REGISTRATION');
+      sportidentReaderBt.setReaderMode('REGISTRATION');
     } else if (activeTab === 'start_corral') {
       sportidentSerial.setUsbMode('START_CORRAL');
+      sportidentReaderBt.setReaderMode('START_CORRAL');
     } else if (
       activeTab === 'readout' ||
       activeTab === 'results' ||
@@ -1231,6 +1233,7 @@ export default function App() {
       activeTab === 'courses'
     ) {
       sportidentSerial.setUsbMode('READOUT');
+      sportidentReaderBt.setReaderMode('READOUT');
     }
   }, [activeTab]);
 
@@ -1779,14 +1782,14 @@ export default function App() {
       });
     });
     const unsubRegCard = sportidentReaderBt.onRegistrationCard(
-      (siNumber, cardSeries) => {
+      (siNumber, cardSeries, readerMode) => {
         setCapturedCard({
           siNumber,
           cardSeries,
           capturedAt: Date.now(),
-          mode: 'REGISTRATION',
+          mode: readerMode,
         });
-        setActiveTab('entries');
+        setActiveTab(readerMode === 'START_CORRAL' ? 'start_corral' : 'entries');
         if (soundEnabledRef.current) {
           playMeosFeedbackTone('registration');
         }
@@ -4696,6 +4699,15 @@ export default function App() {
                   competitors={competitors}
                   runnerDb={runnerDb}
                   serialStatus={serialStatus}
+                  readerBtStatus={readerBtStatus}
+                  onConnectReaderBt={async () => {
+                    sportidentReaderBt.setReaderMode('START_CORRAL');
+                    await sportidentReaderBt.connect();
+                  }}
+                  onDisconnectReaderBt={async () => {
+                    await sportidentReaderBt.disconnect();
+                  }}
+                  onClearReaderBtError={() => sportidentReaderBt.clearError()}
                   capturedCard={capturedCard}
                   soundEnabled={soundEnabled}
                   onConnectUsb={async () => {
@@ -4838,6 +4850,7 @@ export default function App() {
                   }
                   readerBtStatus={readerBtStatus}
                   onConnectReaderBt={async () => {
+                    sportidentReaderBt.setReaderMode('REGISTRATION');
                     await sportidentReaderBt.connect();
                   }}
                   onDisconnectReaderBt={async () => {

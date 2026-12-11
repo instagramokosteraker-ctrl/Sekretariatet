@@ -10,8 +10,14 @@ export interface ReaderBtConnectionStatus {
   connected: boolean;
   connecting: boolean;
   readerLabel: string | null;
+  readerMode: ReaderBtOperatingMode;
   error: string | null;
 }
+
+export type ReaderBtOperatingMode =
+  | 'REGISTRATION'
+  | 'START_CORRAL'
+  | 'READOUT';
 
 export interface BluetoothCharacteristicLike extends EventTarget {
   readonly value?: DataView | null;
@@ -46,7 +52,11 @@ export interface BluetoothLike {
 }
 
 type StatusCallback = (status: ReaderBtConnectionStatus) => void;
-type RegistrationCardCallback = (siNumber: number, cardSeries: SICardSeries) => void;
+type RegistrationCardCallback = (
+  siNumber: number,
+  cardSeries: SICardSeries,
+  mode: ReaderBtOperatingMode
+) => void;
 type FullReadoutCallback = (readout: FullCardReadoutPayload) => void;
 
 const READER_BT_NAME_PREFIX = 'Reader BT';
@@ -350,6 +360,7 @@ export class SportidentReaderBtManager {
       connected: false,
       connecting: false,
       readerLabel: null,
+      readerMode: 'READOUT',
       error: null,
     };
   }
@@ -378,6 +389,10 @@ export class SportidentReaderBtManager {
     if (this.status.error !== null) {
       this.updateStatus({ error: null });
     }
+  }
+
+  public setReaderMode(readerMode: ReaderBtOperatingMode): void {
+    this.updateStatus({ readerMode });
   }
 
   private updateStatus(patch: Partial<ReaderBtConnectionStatus>): void {
@@ -516,11 +531,18 @@ export class SportidentReaderBtManager {
       value.byteLength
     );
     const cardState = parseReaderBtCardState(bytes);
-    if (!cardState?.inserted || cardState.cardNumber <= 0) return;
+    if (
+      !cardState?.inserted ||
+      cardState.cardNumber <= 0 ||
+      (this.status.readerMode !== 'REGISTRATION' &&
+        this.status.readerMode !== 'START_CORRAL')
+    ) {
+      return;
+    }
 
     const cardSeries = inferCardSeries(cardState.cardNumber);
     this.registrationCardListeners.forEach((callback) =>
-      callback(cardState.cardNumber, cardSeries)
+      callback(cardState.cardNumber, cardSeries, this.status.readerMode)
     );
   };
 

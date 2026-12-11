@@ -145,6 +145,7 @@ describe('SPORTident Reader BT', () => {
     const manager = new SportidentReaderBtManager(bluetooth);
     const registrationCard = vi.fn();
     manager.onRegistrationCard(registrationCard);
+    manager.setReaderMode('REGISTRATION');
 
     await expect(manager.connect()).resolves.toBe(true);
     expect(manager.getStatus()).toMatchObject({
@@ -170,7 +171,76 @@ describe('SPORTident Reader BT', () => {
       ])
     );
 
-    expect(registrationCard).toHaveBeenCalledWith(9_150_186, 'SI-Card 11');
+    expect(registrationCard).toHaveBeenCalledWith(
+      9_150_186,
+      'SI-Card 11',
+      'REGISTRATION'
+    );
+  });
+
+  it('emits Start Corral card events in START_CORRAL mode', async () => {
+    const cardState = new FakeCharacteristic();
+    const cardData = new FakeCharacteristic();
+    const command = new FakeCharacteristic();
+    const device = new FakeDevice(cardState, cardData, command);
+    const bluetooth: BluetoothLike = {
+      requestDevice: vi.fn(async () => device),
+    };
+    const manager = new SportidentReaderBtManager(bluetooth);
+    const registrationCard = vi.fn();
+    manager.onRegistrationCard(registrationCard);
+    manager.setReaderMode('START_CORRAL');
+
+    await manager.connect();
+    cardState.notify(
+      Uint8Array.from([
+        0x01,
+        0x11,
+        0x05,
+        0x00,
+        0xea,
+        0x9e,
+        0x8b,
+        0x00,
+        0x01,
+      ])
+    );
+
+    expect(registrationCard).toHaveBeenCalledWith(
+      9_150_186,
+      'SI-Card 11',
+      'START_CORRAL'
+    );
+  });
+
+  it('does not emit registration events in READOUT mode', async () => {
+    const cardState = new FakeCharacteristic();
+    const cardData = new FakeCharacteristic();
+    const command = new FakeCharacteristic();
+    const device = new FakeDevice(cardState, cardData, command);
+    const bluetooth: BluetoothLike = {
+      requestDevice: vi.fn(async () => device),
+    };
+    const manager = new SportidentReaderBtManager(bluetooth);
+    const registrationCard = vi.fn();
+    manager.onRegistrationCard(registrationCard);
+
+    await manager.connect();
+    cardState.notify(
+      Uint8Array.from([
+        0x01,
+        0x11,
+        0x05,
+        0x00,
+        0xea,
+        0x9e,
+        0x8b,
+        0x00,
+        0x01,
+      ])
+    );
+
+    expect(registrationCard).not.toHaveBeenCalled();
   });
 
   it.each([

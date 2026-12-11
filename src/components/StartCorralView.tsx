@@ -33,6 +33,11 @@ import {
   type SerialConnectionStatus,
   type UsbStationMode,
 } from '../services/sportidentWebSerial';
+import type { ReaderBtConnectionStatus } from '../services/sportidentReaderBt';
+import {
+  ReaderBtErrorBanner,
+  ReaderBtStationButton,
+} from './ReaderBtStationButton';
 import { RunnerStatusIndicator } from './StatusLabels';
 import { UsbStationBar, UsbStationErrorBanner } from './UsbStationBar';
 
@@ -59,6 +64,7 @@ interface StartCorralViewProps {
   competitors: Competitor[];
   runnerDb: RunnerDbEntry[];
   serialStatus: SerialConnectionStatus;
+  readerBtStatus: ReaderBtConnectionStatus;
   capturedCard: {
     siNumber: number;
     cardSeries: SICardSeries;
@@ -73,6 +79,9 @@ interface StartCorralViewProps {
   onTriggerStationBeep: () => Promise<void>;
   onClearUsbError: () => void;
   onOpenHardwareSettings?: () => void;
+  onConnectReaderBt: () => Promise<void>;
+  onDisconnectReaderBt: () => Promise<void>;
+  onClearReaderBtError: () => void;
   onOpenEntriesWithSi: (siNumber: number, cardSeries: SICardSeries) => void;
   onCreateCompetitor: (payload: Partial<Competitor>) => Promise<string | null>;
   onUpdateCompetitor: (id: string, patch: Partial<Competitor>) => Promise<void>;
@@ -103,6 +112,7 @@ export function StartCorralView({
   competitors: rawCompetitors,
   runnerDb,
   serialStatus,
+  readerBtStatus,
   capturedCard,
   soundEnabled,
   onConnectUsb,
@@ -112,6 +122,9 @@ export function StartCorralView({
   onTriggerStationBeep,
   onClearUsbError,
   onOpenHardwareSettings,
+  onConnectReaderBt,
+  onDisconnectReaderBt,
+  onClearReaderBtError,
   onOpenEntriesWithSi,
   onCreateCompetitor,
   onUpdateCompetitor,
@@ -835,6 +848,13 @@ export function StartCorralView({
             onOpenHardwareSettings={onOpenHardwareSettings}
           />
 
+          <ReaderBtStationButton
+            status={readerBtStatus}
+            roleLabel={startUsbAction === 'PUNCH_START' ? 'Pinnstart' : 'Check'}
+            onConnect={onConnectReaderBt}
+            onDisconnect={onDisconnectReaderBt}
+          />
+
           <div
             role="group"
             aria-label="Funktion vid brickdopp i SI-station"
@@ -865,6 +885,11 @@ export function StartCorralView({
               Endast check
             </button>
           </div>
+
+          <ReaderBtErrorBanner
+            status={readerBtStatus}
+            onClearError={onClearReaderBtError}
+          />
 
           <button
             type="button"
