@@ -1770,6 +1770,14 @@ export default function App() {
 
   useEffect(() => {
     const unsubStatus = sportidentReaderBt.onStatusChange(setReaderBtStatus);
+    const unsubReadout = sportidentReaderBt.onFullCardReadout((readout) => {
+      void submitFullReadoutToServer(readout).catch((error: unknown) => {
+        console.error(
+          'Reader BT-card readout could not be stored or delivered:',
+          error
+        );
+      });
+    });
     const unsubRegCard = sportidentReaderBt.onRegistrationCard(
       (siNumber, cardSeries) => {
         setCapturedCard({
@@ -1787,9 +1795,10 @@ export default function App() {
 
     return () => {
       unsubStatus();
+      unsubReadout();
       unsubRegCard();
     };
-  }, []);
+  }, [submitFullReadoutToServer]);
 
   const applySnapshot = useCallback((snap: MeosAppState) => {
     const hasFirestoreIdentity = Boolean(firebaseUserUid || auth.currentUser);

@@ -322,7 +322,11 @@ export interface LiveEventItem {
   rawHex?: string;
 }
 
-export type FrameHardwareSource = 'USB_WEBSERIAL' | 'USB_WEBUSB' | 'PROTOCOL_TESTBENCH';
+export type FrameHardwareSource =
+  | 'USB_WEBSERIAL'
+  | 'USB_WEBUSB'
+  | 'BLE_READER_BT'
+  | 'PROTOCOL_TESTBENCH';
 
 export interface FullCardReadoutPayload {
   clientReadoutId?: string;
