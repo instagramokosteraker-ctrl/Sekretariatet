@@ -6,7 +6,10 @@ import {
   reassignLogicalReadoutKeyAlias,
   reserveLogicalReadoutKeyAndReceipt,
 } from './logicalReadoutKeyReservation';
-import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
+import {
+  createLogicalReadoutKeyHash,
+  type LogicalReadoutKeyInput,
+} from '../utils/logicalReadoutKey';
 
 const emulatorDescribe = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
 
@@ -109,6 +112,117 @@ emulatorDescribe('logical readout key reservation', () => {
       await firestore.recursiveDelete(competitionRef);
     }
   }, 20000);
+
+  it('resolves a logical key that belongs to another receipt', async () => {
+    const competitionId = `evt_${randomUUID().replace(/-/g, '')}`;
+    const competitionRef = await seedCompetition(competitionId);
+    const existing = makeInput(competitionId, `ro_${randomUUID().replace(/-/g, '')}`);
+    const retry = makeInput(competitionId, `ro_${randomUUID().replace(/-/g, '')}`);
+    try {
+      await reserveLogicalReadoutKeyAndReceipt(firestore, {
+        competitionId,
+        clientReadoutId: existing.receiptData.clientReadoutId as string,
+        keyInput: existing.keyInput,
+        receiptData: existing.receiptData,
+      });
+
+      const outcome = await reserveLogicalReadoutKeyAndReceipt(firestore, {
+        competitionId,
+        clientReadoutId: retry.receiptData.clientReadoutId as string,
+        keyInput: retry.keyInput,
+        receiptData: retry.receiptData,
+      });
+
+      expect(outcome).toMatchObject({
+        status: 'ALREADY_EXISTS',
+        existingReceiptId: existing.receiptData.clientReadoutId,
+      });
+      expect(
+        (await competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(1);
+      expect(
+        (await competitionRef.collection('readoutReceipts').get()).size
+      ).toBe(1);
+    } finally {
+      await firestore.recursiveDelete(competitionRef);
+    }
+  });
+
+  it('returns a conflict when an existing key references a missing receipt', async () => {
+    const competitionId = `evt_${randomUUID().replace(/-/g, '')}`;
+    const competitionRef = await seedCompetition(competitionId);
+    const input = makeInput(competitionId, `ro_${randomUUID().replace(/-/g, '')}`);
+    const missingReceiptId = `ro_${randomUUID().replace(/-/g, '')}`;
+    try {
+      const keyHash = await createLogicalReadoutKeyHash(input.keyInput);
+      await competitionRef.collection('logicalReadoutKeys').doc(keyHash).set({
+        keyHash,
+        clientReadoutId: missingReceiptId,
+        competitorId: 'cmp_original',
+        currentCompetitorId: 'cmp_current',
+        siNumber: 9150186,
+        createdAt: new Date(),
+        schemaVersion: 1,
+      });
+
+      const outcome = await reserveLogicalReadoutKeyAndReceipt(firestore, {
+        competitionId,
+        clientReadoutId: input.receiptData.clientReadoutId as string,
+        keyInput: input.keyInput,
+        receiptData: input.receiptData,
+      });
+
+      expect(outcome).toMatchObject({
+        status: 'CONFLICT',
+        existingReceiptId: missingReceiptId,
+      });
+      expect(
+        (await competitionRef.collection('readoutReceipts').get()).size
+      ).toBe(0);
+    } finally {
+      await firestore.recursiveDelete(competitionRef);
+    }
+  });
+
+  it('rejects the same client readout ID with a changed logical payload', async () => {
+    const competitionId = `evt_${randomUUID().replace(/-/g, '')}`;
+    const competitionRef = await seedCompetition(competitionId);
+    const input = makeInput(competitionId, `ro_${randomUUID().replace(/-/g, '')}`);
+    try {
+      await reserveLogicalReadoutKeyAndReceipt(firestore, {
+        competitionId,
+        clientReadoutId: input.receiptData.clientReadoutId as string,
+        keyInput: input.keyInput,
+        receiptData: input.receiptData,
+      });
+
+      const changed = makeInput(
+        competitionId,
+        input.receiptData.clientReadoutId as string
+      );
+      changed.keyInput.punchTimes = [37000, 39000];
+      changed.receiptData.punchTimes = [37000, 39000];
+      const outcome = await reserveLogicalReadoutKeyAndReceipt(firestore, {
+        competitionId,
+        clientReadoutId: changed.receiptData.clientReadoutId as string,
+        keyInput: changed.keyInput,
+        receiptData: changed.receiptData,
+      });
+
+      expect(outcome).toMatchObject({
+        status: 'CONFLICT',
+        existingReceiptId: input.receiptData.clientReadoutId,
+      });
+      expect(
+        (await competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(1);
+      expect(
+        (await competitionRef.collection('readoutReceipts').get()).size
+      ).toBe(1);
+    } finally {
+      await firestore.recursiveDelete(competitionRef);
+    }
+  });
 
   it('does not leave an orphan key when receipt creation cannot proceed', async () => {
     const competitionId = `evt_${randomUUID().replace(/-/g, '')}`;

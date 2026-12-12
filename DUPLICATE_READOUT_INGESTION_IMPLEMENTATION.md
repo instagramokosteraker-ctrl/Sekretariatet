@@ -423,3 +423,88 @@ Before activation:
 - verify timeout/retry behavior against a real Firestore deployment
 - decide whether clientReadoutId conflict should be
   `ALREADY_EXISTS` or `CONFLICT`
+
+## Phase 5B emulator verification stabilization
+
+### Repeatable local command
+
+Run `npm run test:emulator`. It starts only the Firestore emulator using
+`firebase.test.json` and a `demo-` project ID, runs the test suite, then runs
+the exported Firestore rules suites. It does not connect to production.
+
+Vitest is limited to one worker and a 20-second test timeout. The single worker
+avoids concurrent emulator load; Vitest still reports one worker per test file
+over the course of the run, not 65 simultaneous workers.
+
+### Reservation conflicts
+
+Added emulator tests for:
+
+- a logical key already owned by a different receipt
+- a key whose referenced receipt is missing
+- reusing a `clientReadoutId` with changed logical punch data
+
+The existing receipt-without-key conflict test remains in place.
+
+### Rules expression-limit investigation
+
+The failing operation is the authorized READOUT result update in
+`firestore.rules.test.ts`: it changes result status/times, readout timestamp,
+and punch arrays on a competitor. The request matches
+`/competitions/{competitionId}/competitors/{competitorId}` and
+`isAllowedCompetitorUpdate()`. Firestore reports the 1000-expression limit
+while evaluating that update. This is a valid test fixture and expected
+permission, not an emulator-resource timeout.
+
+The same `firestore.rules` file is deployed to production, so direct client
+READOUT result updates following this rule path are at risk of being denied in
+production as well. Trusted Admin SDK ingestion bypasses these client rules;
+that does not make the direct-client rules path correct.
+
+Safe reductions made without changing authorization or assignment conditions:
+
+- Cache the competitor key set and the update diff instead of recomputing them.
+- Reuse a single role-assignment `get()` rather than separate `exists()` and
+  `get()` checks; reuse the role lookup for READOUT and manual-finish gates.
+- Reuse the `getAfter()` result for active/retired assignment checks.
+- Check the role-specific gates before the owner/admin fallback; the allowed
+  predicate is unchanged.
+- Remove the redundant super-admin check after `isAdmin()`, which already
+  accepts any existing admin profile.
+
+These reduce repeated work but do not bring the full READOUT result update
+below the expression limit. Do not mask the error as an ordinary
+permission-denied result. The smallest remaining candidate is a dedicated
+field-level validator for the READOUT update whitelist, while retaining full
+schema validation for owner/admin edits and preserving assignment checks.
+Before adopting it, verify how legacy malformed competitor documents should
+behave; omitting validation of unchanged legacy fields would alter their
+update behavior.
+
+### Results
+
+`npm run test:emulator`:
+
+- Vitest: **363 passed, 0 failed, 0 skipped** across 65 test files.
+- Reservation tests, including all three added conflict cases: executed and
+  passed.
+- Rules suites: **3 passed, 1 failed**. Competitor deletion, public
+  projection, and logical readout key rules passed; the core rules suite failed
+  on the READOUT result update expression limit.
+- The command exits nonzero because of that core rules failure.
+
+The earlier broad-run timeouts were test-environment issues: the default
+5-second per-test timeout and unconstrained parallel workers were inadequate
+for emulator-backed Firestore transactions. With one worker and a 20-second
+timeout, the full Vitest suite passed. No production ingestion, adapter, or
+Phase 5C activation changes were made.
+
+### Remaining production blockers
+
+- Resolve the production rules expression-limit failure without weakening
+  authorization, field validation, or assignment consistency.
+- Verify the rule fix against the full emulator rules suite.
+- Define legacy-key migration and retry reconciliation before enabling
+  uniqueness enforcement.
+- Phase 5C remains disabled; production ingestion and autocreate do not reserve
+  logical keys.

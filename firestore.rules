@@ -73,11 +73,18 @@ service cloud.firestore {
       );
     }
 
-    function hasOfficialRole(role) {
+    function hasOfficialRoleIn(roles) {
+      let assignment = get(
+        /databases/$(database)/documents/roleAssignments/$(request.auth.uid)
+      );
       return isVerifiedUser() &&
-        isOfficialRole(role) &&
-        exists(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data.role == role;
+        assignment != null &&
+        assignment.data.role in roles &&
+        isOfficialRole(assignment.data.role);
+    }
+
+    function hasOfficialRole(role) {
+      return hasOfficialRoleIn([role]);
     }
 
     function parentCompetitionExists(competitionId) {
@@ -507,7 +514,8 @@ service cloud.firestore {
     }
 
     function isValidCloudCompetitor(data) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
           'competitorId',
           'competitionId',
           'bib',
@@ -532,7 +540,7 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        data.keys().hasOnly([
+        keys.hasOnly([
           'competitorId',
           'competitionId',
           'bib',
@@ -567,12 +575,12 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         (
-          !data.keys().hasAny(['schemaVersion']) ||
+          !keys.hasAny(['schemaVersion']) ||
           data.schemaVersion == 1
         ) &&
-        (!data.keys().hasAny(['billingFieldsUpdatedAt']) || data.billingFieldsUpdatedAt is timestamp) &&
+        (!keys.hasAny(['billingFieldsUpdatedAt']) || data.billingFieldsUpdatedAt is timestamp) &&
         (
-          !data.keys().hasAny(['readoutReceiptId']) ||
+          !keys.hasAny(['readoutReceiptId']) ||
           isValidId(data.readoutReceiptId)
         ) &&
         isValidId(data.competitorId) &&
@@ -585,12 +593,12 @@ service cloud.firestore {
         data.cardSeries is string && data.cardSeries.size() >= 1 && data.cardSeries.size() <= 24 &&
         data.isRentalCard is bool &&
         (
-          !data.keys().hasAny(['isBorrowedCard']) ||
+          !keys.hasAny(['isBorrowedCard']) ||
           data.isBorrowedCard is bool
         ) &&
         data.rentalReturned is bool &&
         (
-          !data.keys().hasAny(['eventorPersonId']) ||
+          !keys.hasAny(['eventorPersonId']) ||
           (
             data.eventorPersonId is string &&
             data.eventorPersonId.size() >= 1 &&
@@ -598,7 +606,7 @@ service cloud.firestore {
           )
         ) &&
         (
-          !data.keys().hasAny(['eventorOrgId']) ||
+          !keys.hasAny(['eventorOrgId']) ||
           (
             data.eventorOrgId is string &&
             data.eventorOrgId.size() >= 1 &&
@@ -606,10 +614,10 @@ service cloud.firestore {
           )
         ) &&
         (
-          !data.keys().hasAny(['isSelfRegistered']) ||
+          !keys.hasAny(['isSelfRegistered']) ||
           data.isSelfRegistered is bool
         ) &&
-        (!data.keys().hasAny(['feePaid']) || data.feePaid is bool) &&
+        (!keys.hasAny(['feePaid']) || data.feePaid is bool) &&
         data.status is string && data.status.size() >= 2 && data.status.size() <= 15 &&
         (
           data.status == 'REGISTERED' ||
@@ -754,29 +762,29 @@ service cloud.firestore {
     function hasMatchingActiveAssignmentAfter(competitionId, competitorId, competitor) {
       let assignmentPath =
         /databases/$(database)/documents/competitions/$(competitionId)/siCardAssignments/$(competitor.siNumber);
-      let assignment = getAfter(assignmentPath).data;
-      return existsAfter(assignmentPath) &&
-        assignment.competitionId == competitionId &&
-        assignment.siNumber == competitor.siNumber &&
-        assignment.competitorId == competitorId &&
-        assignment.competitorDocumentId == competitorId &&
-        assignment.cardSeries == competitor.cardSeries &&
-        assignment.ownerUid == competitor.ownerUid &&
-        assignment.state == 'ACTIVE';
+      let assignment = getAfter(assignmentPath);
+      return assignment != null &&
+        assignment.data.competitionId == competitionId &&
+        assignment.data.siNumber == competitor.siNumber &&
+        assignment.data.competitorId == competitorId &&
+        assignment.data.competitorDocumentId == competitorId &&
+        assignment.data.cardSeries == competitor.cardSeries &&
+        assignment.data.ownerUid == competitor.ownerUid &&
+        assignment.data.state == 'ACTIVE';
     }
 
     function hasMatchingRetiredAssignmentAfter(competitionId, competitor) {
       let assignmentPath =
         /databases/$(database)/documents/competitions/$(competitionId)/siCardAssignments/$(competitor.siNumber);
-      let assignment = getAfter(assignmentPath).data;
-      return existsAfter(assignmentPath) &&
-        assignment.competitionId == competitionId &&
-        assignment.siNumber == competitor.siNumber &&
-        assignment.competitorId == competitor.competitorId &&
-        assignment.competitorDocumentId == competitor.competitorId &&
-        assignment.cardSeries == competitor.cardSeries &&
-        assignment.ownerUid == competitor.ownerUid &&
-        assignment.state == 'RETIRED';
+      let assignment = getAfter(assignmentPath);
+      return assignment != null &&
+        assignment.data.competitionId == competitionId &&
+        assignment.data.siNumber == competitor.siNumber &&
+        assignment.data.competitorId == competitor.competitorId &&
+        assignment.data.competitorDocumentId == competitor.competitorId &&
+        assignment.data.cardSeries == competitor.cardSeries &&
+        assignment.data.ownerUid == competitor.ownerUid &&
+        assignment.data.state == 'RETIRED';
     }
 
     function hasMatchingAssignmentTransitionAfter(
@@ -827,9 +835,7 @@ service cloud.firestore {
     }
 
     function canCreateReadoutCompetitor() {
-      return hasOfficialRole('READOUT') ||
-        hasOfficialRole('FOREST') ||
-        hasOfficialRole('SPEAKER');
+      return hasOfficialRoleIn(['READOUT', 'FOREST', 'SPEAKER']);
     }
 
     // =========================================================================
@@ -1695,8 +1701,7 @@ service cloud.firestore {
       // in the same commit; unrelated readout/status fields keep their existing
       // role checks and do not run assignment uniqueness queries.
       match /competitors/{competitorId} {
-        function isAllowedReadoutUpdate() {
-          let changed = incoming().diff(existing()).affectedKeys();
+        function isAllowedReadoutUpdate(changed) {
           return (
             changed.hasOnly([
               'status',
@@ -1721,9 +1726,7 @@ service cloud.firestore {
           );
         }
 
-        function isAllowedManualFinishUpdate() {
-          let changed = incoming().diff(existing()).affectedKeys();
-          let assignmentPath = /databases/$(database)/documents/roleAssignments/$(request.auth.uid);
+        function isAllowedManualFinishUpdate(changed) {
           return changed.hasOnly([
               'status',
               'finishTimeSec',
@@ -1733,8 +1736,46 @@ service cloud.firestore {
             ]) &&
             changed.hasAll(['manualFinishTimeSec']) &&
             isVerifiedUser() &&
-            exists(assignmentPath) &&
-            get(assignmentPath).data.role in ['READOUT', 'FOREST'];
+            hasOfficialRoleIn(['READOUT', 'FOREST']);
+        }
+
+        function isAllowedCompetitorUpdate() {
+          let next = incoming();
+          let current = existing();
+          let changed = next.diff(current).affectedKeys();
+          return isVerifiedUser() &&
+            isValidId(competitionId) &&
+            isValidId(competitorId) &&
+            resource != null &&
+            next.competitorId == current.competitorId &&
+            next.competitionId == current.competitionId &&
+            next.ownerUid == current.ownerUid &&
+            next.createdAt == current.createdAt &&
+            (
+              (
+                next.siNumber == current.siNumber &&
+                next.cardSeries == current.cardSeries
+              ) ||
+              hasMatchingAssignmentTransitionAfter(
+                competitionId,
+                competitorId,
+                current,
+                next
+              )
+            ) &&
+            next.updatedAt == request.time &&
+            !changed.hasAny([
+              'feePaid',
+              'billingFieldsUpdatedAt'
+            ]) &&
+            parentCompetitionExists(competitionId) &&
+            isValidCloudCompetitor(next) &&
+            (
+              isAllowedReadoutUpdate(changed) ||
+              isAllowedManualFinishUpdate(changed) ||
+              current.ownerUid == request.auth.uid ||
+              isAdmin()
+            );
         }
 
         allow get: if isVerifiedUser() &&
@@ -1780,45 +1821,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           !incoming().keys().hasAny(['feePaid', 'billingFieldsUpdatedAt']);
 
-        allow update: if (
-          isVerifiedUser() &&
-          isValidId(competitionId) &&
-          isValidId(competitorId) &&
-          resource != null &&
-          incoming().competitorId == existing().competitorId &&
-          incoming().competitionId == existing().competitionId &&
-          incoming().ownerUid == existing().ownerUid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          !incoming().diff(existing()).affectedKeys().hasAny([
-            'feePaid',
-            'billingFieldsUpdatedAt'
-          ]) &&
-          parentCompetitionExists(competitionId) &&
-          (
-            (
-              incoming().siNumber == existing().siNumber &&
-              incoming().cardSeries == existing().cardSeries
-            )
-              ? isValidCloudCompetitor(incoming())
-              : (
-                  hasMatchingAssignmentTransitionAfter(
-                    competitionId,
-                    competitorId,
-                    existing(),
-                    incoming()
-                  )
-                    ? isValidCloudCompetitor(incoming())
-                    : false
-                )
-          ) &&
-          (
-            (existing().ownerUid == request.auth.uid || isAdmin()) ||
-            isSuperAdmin() ||
-            isAllowedReadoutUpdate() ||
-            isAllowedManualFinishUpdate()
-          )
-        );
+        allow update: if isAllowedCompetitorUpdate();
 
         allow delete: if isVerifiedUser() &&
           isValidId(competitionId) &&
