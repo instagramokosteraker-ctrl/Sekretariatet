@@ -1,5 +1,17 @@
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  type Firestore,
+  type Transaction,
+} from 'firebase-admin/firestore';
 import { SI_CARD_ASSIGNMENT_SCHEMA_VERSION } from '../types/sportident';
+import {
+  reserveLogicalReadoutKeyInTransaction,
+} from './logicalReadoutKeyReservation';
+import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
+import {
+  isAtomicLogicalReadoutKeysEnabled,
+  isRetryableLogicalReadoutTransactionError,
+} from './logicalReadoutKeyFeatureFlag';
 import {
   createPublicResultDocumentFromFirestore,
   projectPublicCourseSplits,
@@ -298,8 +310,10 @@ export async function createReadoutCompetitorFromRunnerDb(
       ? { rawPayloadDigest: input.rawPayloadDigest }
       : {}),
   };
+  const atomicKeysEnabled = isAtomicLogicalReadoutKeysEnabled();
 
-  return firestore.runTransaction(async (transaction) => {
+  try {
+    return await firestore.runTransaction(async (transaction) => {
     const [
       competitionSnapshot,
       adminSnapshot,
@@ -445,6 +459,98 @@ export async function createReadoutCompetitorFromRunnerDb(
       };
     }
 
+    const reserveReceiptKey = async (
+      status: 'PROCESSED' | 'UNKNOWN',
+      competitorId: string
+    ) => {
+      if (!atomicKeysEnabled) return null;
+      const keyInput: LogicalReadoutKeyInput = {
+        competitionId,
+        competitorId,
+        currentCompetitorId: competitorId,
+        actorUid,
+        siNumber: input.siNumber,
+        cardSeries: input.cardSeries,
+        checkTimeSec: input.checkTimeSec,
+        startTimeSec: input.startTimeSec,
+        finishTimeSec: input.finishTimeSec,
+        punchCodes: input.punchCodes,
+        punchTimes: input.punchTimes,
+      };
+      const reservation = await reserveLogicalReadoutKeyInTransaction(
+        firestore,
+        transaction,
+        {
+          competitionId,
+          clientReadoutId: receiptId,
+          keyInput,
+          receiptData: {
+            ...receiptPayload,
+            status,
+            competitorId,
+            currentCompetitorId: competitorId,
+          },
+        }
+      );
+      switch (reservation.status) {
+        case 'RESERVED':
+          return null;
+        case 'ALREADY_EXISTS': {
+          const existingReceipt = reservation.existingReceiptData ?? {};
+          if (
+            !receiptMatchesLogicalPayload(
+              existingReceipt,
+              input,
+              actorUid,
+              competitionId
+            )
+          ) {
+            throw new ReadoutAutoCreateError(
+              409,
+              'The logical key points to an inconsistent receipt.'
+            );
+          }
+          if (existingReceipt.status === 'UNKNOWN') {
+            return {
+              status: 'UNKNOWN' as const,
+              competitorId: null,
+              bib: null,
+              replayed: true,
+            };
+          }
+          const existingOwner = resolveReceiptOwner(existingReceipt);
+          const existingCompetitor = competitorsSnapshot.docs
+            .find((snapshot) => snapshot.id === existingOwner)
+            ?.data();
+          if (
+            existingReceipt.status !== 'PROCESSED' ||
+            existingOwner === UNOWNED_RECEIPT_OWNER ||
+            !existingCompetitor
+          ) {
+            throw new ReadoutAutoCreateError(
+              409,
+              'The logical key points to an inconsistent receipt.'
+            );
+          }
+          return {
+            status: 'PROCESSED' as const,
+            competitorId: existingOwner,
+            bib: Number.isInteger(existingCompetitor.bib)
+              ? existingCompetitor.bib
+              : null,
+            replayed: true,
+          };
+        }
+        case 'CONFLICT':
+          throw new ReadoutAutoCreateError(409, reservation.message);
+        case 'RETRYABLE_ERROR':
+          throw new ReadoutAutoCreateError(
+            503,
+            'Logical readout reservation is temporarily unavailable.'
+          );
+      }
+    };
+
     if (competition.status === 'COMPLETED') {
       throw new ReadoutAutoCreateError(409, 'The competition is completed.');
     }
@@ -469,12 +575,16 @@ export async function createReadoutCompetitorFromRunnerDb(
       competitorIdentityExists ||
       assignmentConflict
     ) {
-      transaction.create(receiptRef, {
-        ...receiptPayload,
-        status: 'UNKNOWN',
-        competitorId: '',
-        createdAt: FieldValue.serverTimestamp(),
-      });
+      const duplicate = await reserveReceiptKey('UNKNOWN', '');
+      if (duplicate) return duplicate;
+      if (!atomicKeysEnabled) {
+        transaction.create(receiptRef, {
+          ...receiptPayload,
+          status: 'UNKNOWN',
+          competitorId: '',
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
       return {
         status: 'UNKNOWN',
         competitorId: null,
@@ -504,6 +614,9 @@ export async function createReadoutCompetitorFromRunnerDb(
     if (bib > 99999) {
       throw new ReadoutAutoCreateError(409, 'Competition bib limit has been reached.');
     }
+
+    const duplicate = await reserveReceiptKey('PROCESSED', input.competitorId);
+    if (duplicate) return duplicate;
 
     const serverTimestamp = FieldValue.serverTimestamp();
     transaction.create(competitorRef, {
@@ -574,18 +687,32 @@ export async function createReadoutCompetitorFromRunnerDb(
       finishedCount: Math.min(competitorCount + 1, finishedCount + 1),
       updatedAt: serverTimestamp,
     });
-    transaction.create(receiptRef, {
-      ...receiptPayload,
-      status: 'PROCESSED',
-      competitorId: input.competitorId,
-      currentCompetitorId: input.competitorId,
-      createdAt: serverTimestamp,
-    });
+    if (!atomicKeysEnabled) {
+      transaction.create(receiptRef, {
+        ...receiptPayload,
+        status: 'PROCESSED',
+        competitorId: input.competitorId,
+        currentCompetitorId: input.competitorId,
+        createdAt: serverTimestamp,
+      });
+    }
     return {
       status: 'PROCESSED',
       competitorId: input.competitorId,
       bib,
       replayed: false,
     };
-  });
+    });
+  } catch (error) {
+    if (
+      atomicKeysEnabled &&
+      isRetryableLogicalReadoutTransactionError(error)
+    ) {
+      throw new ReadoutAutoCreateError(
+        503,
+        'Readout transaction is temporarily unavailable.'
+      );
+    }
+    throw error;
+  }
 }

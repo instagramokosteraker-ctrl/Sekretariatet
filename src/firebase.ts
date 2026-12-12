@@ -59,8 +59,6 @@ import { reconcileEventorRunnerDbEntries } from './utils/eventorRunnerSync';
 import { decodeCompetitionFormat } from './utils/competitionFormat';
 import {
   createRawPayloadDigest,
-  matchesExactReplayOwner,
-  matchesRawPayloadIdentity,
 } from './utils/readoutIdentity';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
@@ -6874,20 +6872,7 @@ export async function submitReadoutToFirestore(
         }
       : null;
 
-  const competitionRef = doc(db, 'competitions', competitionId);
-  const receiptRef = doc(
-    db,
-    'competitions',
-    competitionId,
-    'readoutReceipts',
-    clientReadoutId
-  );
-  const ownerUid = current.uid;
   const commonReceipt = {
-    receiptId: clientReadoutId,
-    competitionId,
-    ownerUid,
-    clientReadoutId,
     siNumber,
     cardSeries: readout.cardSeries,
     stationCode:
@@ -6903,26 +6888,7 @@ export async function submitReadoutToFirestore(
     punchTimes: punches.map((punch) => punch.timeSec),
     rawHex: (readout.rawHex || '').slice(0, 2000),
     rawPayloadDigest: await createRawPayloadDigest(readout.rawHex ?? ''),
-    createdAt: serverTimestamp(),
   };
-  const receiptMatchesPayload = (
-    receipt: Record<string, unknown>,
-    expectedCompetitorId?: string
-  ): boolean =>
-    receipt.siNumber === siNumber &&
-    receipt.cardSeries === readout.cardSeries &&
-    receipt.stationCode === commonReceipt.stationCode &&
-    receipt.checkTimeSec === commonReceipt.checkTimeSec &&
-    receipt.startTimeSec === commonReceipt.startTimeSec &&
-    receipt.finishTimeSec === commonReceipt.finishTimeSec &&
-    JSON.stringify(receipt.punchCodes) === JSON.stringify(commonReceipt.punchCodes) &&
-    JSON.stringify(receipt.punchTimes) === JSON.stringify(commonReceipt.punchTimes) &&
-    matchesRawPayloadIdentity(
-      receipt,
-      readout.rawHex ?? '',
-      commonReceipt.rawPayloadDigest
-    ) &&
-    matchesExactReplayOwner(receipt, expectedCompetitorId);
 
   if (
     autoCreatedFromRunnerDb &&
@@ -7154,135 +7120,39 @@ export async function submitReadoutToFirestore(
     };
   }
 
-  const result = await runTransaction(db, async (transaction) => {
-    const [competitionSnap, receiptSnap] = await Promise.all([
-      transaction.get(competitionRef),
-      transaction.get(receiptRef),
-    ]);
-    if (!competitionSnap.exists()) {
-      throw new Error('Tävlingen finns inte längre i Firestore.');
-    }
-    const competitionData = competitionSnap.data();
-    if (receiptSnap.exists()) {
-      const receipt = receiptSnap.data();
-      if (!receiptMatchesPayload(receipt, runner?.id)) {
-        throw new Error('Readout-ID:t används för en annan avläsning.');
-      }
-      return {
-        status: receipt.status === 'UNKNOWN' ? ('UNKNOWN' as const) : ('PROCESSED' as const),
-        competitorId: typeof receipt.currentCompetitorId === 'string'
-          ? receipt.currentCompetitorId
-          : typeof receipt.competitorId === 'string'
-            ? receipt.competitorId
-            : null,
-      };
-    }
-    if (competitionData.status === 'COMPLETED') {
-      throw new Error('Tävlingen är avslutad och tar inte emot fler avläsningar.');
-    }
-
-    if (!runner || !updatedCompetitor || !validation) {
-      transaction.set(receiptRef, {
-        ...commonReceipt,
-        status: 'UNKNOWN',
-        competitorId: '',
-      });
-      return { status: 'UNKNOWN' as const, competitorId: null };
-    }
-
-    const competitorId = sanitizeFirestoreId(runner.id, 'cmp');
-    const competitorRef = doc(
-      db,
-      'competitions',
-      competitionId,
-      'competitors',
-      competitorId
-    );
-    const competitorSnap = await transaction.get(competitorRef);
-    if (!competitorSnap.exists()) {
-      throw new Error('Deltagaren hittades inte längre i Firestore.');
-    }
-
-    const previousStatus = String(competitorSnap.data().status || 'REGISTERED');
-    declareCompetitorMutation({
-      source: 'submitReadoutToFirestore',
-      operation: 'UPDATE',
-      competitionId,
-      competitorId,
-      siNumber,
-      assignmentHandling: {
-        mode: 'LEGACY',
-        reason: 'Readout result update does not validate SI assignment ownership.',
+  const response = await fetch(
+    `/api/firestore/competitions/${encodeURIComponent(competitionId)}/readouts/${encodeURIComponent(clientReadoutId)}/unknown`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${await current.getIdToken()}`,
+        'Content-Type': 'application/json',
       },
-      identityAffecting: false,
-    });
-    const wasFinished =
-      previousStatus === 'OK' ||
-      previousStatus === 'MP' ||
-      previousStatus === 'DNF' ||
-      previousStatus === 'PRELIMINARY_FIN';
-    const finishedCount = Math.max(0, Number(competitionData.finishedCount) || 0);
-
-    transaction.update(competitorRef, {
-      status: updatedCompetitor.status,
-      checkTimeSec: encodeNullableSec(updatedCompetitor.checkTimeSec),
-      startTimeSec: encodeNullableSec(updatedCompetitor.startTimeSec),
-      finishTimeSec: encodeNullableSec(updatedCompetitor.finishTimeSec),
-      runningTimeSec: encodeNullableSec(updatedCompetitor.runningTimeSec),
-      readoutAtIso: nowIso,
-      punchCodes: punches.map((punch) => punch.code),
-      punchTimes: punches.map((punch) => punch.timeSec),
-      updatedAt: serverTimestamp(),
-    });
-    writePublicResultProjectionInTransaction(
-      transaction,
-      competitionId,
-      competitorId,
-      {
-        ...competitorSnap.data(),
-        status: updatedCompetitor.status,
-        checkTimeSec: encodeNullableSec(updatedCompetitor.checkTimeSec),
-        startTimeSec: encodeNullableSec(updatedCompetitor.startTimeSec),
-        finishTimeSec: encodeNullableSec(updatedCompetitor.finishTimeSec),
-        runningTimeSec: encodeNullableSec(updatedCompetitor.runningTimeSec),
-      }
+      body: JSON.stringify(commonReceipt),
+    }
+  );
+  const responseBody = (await response.json().catch(() => ({}))) as {
+    error?: unknown;
+    status?: unknown;
+  };
+  if (!response.ok) {
+    throw new Error(
+      typeof responseBody.error === 'string'
+        ? responseBody.error
+        : 'Tävlingen kunde inte spara den okända avläsningen.'
     );
-    transaction.update(competitionRef, {
-      finishedCount: Math.min(
-        Number(competitionData.competitorCount) || 0,
-        finishedCount + (wasFinished ? 0 : 1)
-      ),
-      updatedAt: serverTimestamp(),
-    });
-    transaction.set(receiptRef, {
-      ...commonReceipt,
-      status: 'PROCESSED',
-      competitorId,
-      currentCompetitorId: competitorId,
-    });
-    return { status: 'PROCESSED' as const, competitorId };
-  });
-
-  if (result.status === 'UNKNOWN') {
-    return {
-      unknownCardReadout: {
-        siNumber,
-        checkTimeSec: readout.checkTimeSec,
-        startTimeSec: readout.startTimeSec,
-        finishTimeSec: readout.finishTimeSec,
-        punches,
-      },
-    };
+  }
+  if (responseBody.status !== 'UNKNOWN') {
+    throw new Error('Servern returnerade ett ogiltigt resultat för okänd avläsning.');
   }
   return {
-    competitor:
-      result.competitorId ===
-      (runner ? sanitizeFirestoreId(runner.id, 'cmp') : null)
-        ? updatedCompetitor
-        : event.competitors.find(
-            (candidate) =>
-              sanitizeFirestoreId(candidate.id, 'cmp') === result.competitorId
-          ) ?? runner,
+    unknownCardReadout: {
+      siNumber,
+      checkTimeSec: readout.checkTimeSec,
+      startTimeSec: readout.startTimeSec,
+      finishTimeSec: readout.finishTimeSec,
+      punches,
+    },
   };
 }
 

@@ -5,7 +5,11 @@ import {
   isRawPayloadDigest,
   matchesExactReplayOwner,
   matchesRawPayloadIdentity,
+  UNOWNED_RECEIPT_OWNER,
 } from '../utils/readoutIdentity';
+import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
+import { isAtomicLogicalReadoutKeysEnabled } from './logicalReadoutKeyFeatureFlag';
+import { reassignLogicalReadoutKeyAliasInTransaction } from './logicalReadoutKeyReservation';
 
 export interface CompetitorCreationActor {
   uid: string;
@@ -56,6 +60,7 @@ export interface CompetitorCreationResult {
   runnerDbEntry: Record<string, unknown> | null;
   previousRunnerSiNumber: number | null;
   readoutReceiptId?: string;
+  logicalKeyStatus?: 'MOVED' | 'LEGACY_NO_KEY';
 }
 
 export class CompetitorCreationError extends Error {
@@ -307,6 +312,7 @@ export async function createCompetitorWithAssignment(
         .collection('readoutReceipts')
         .doc(readoutReceiptPromotion.clientReadoutId)
     : null;
+  const atomicKeysEnabled = isAtomicLogicalReadoutKeysEnabled();
 
   return firestore.runTransaction(async (transaction) => {
     const [
@@ -338,7 +344,9 @@ export async function createCompetitorWithAssignment(
     if (!competitionSnapshot.exists) {
       throw new CompetitorCreationError(404, 'Competition was not found.');
     }
-    if (competitorSnapshot.exists) {
+    if (competitorSnapshot.exists &&
+      !(atomicKeysEnabled && readoutReceiptPromotion)
+    ) {
       throw new CompetitorCreationError(409, 'Competitor ID is already in use.');
     }
 
@@ -355,6 +363,63 @@ export async function createCompetitorWithAssignment(
         409,
         'Competitors cannot be added to a completed competition.'
       );
+    }
+    if (competitorSnapshot.exists && readoutReceiptPromotion) {
+      const existingCompetitor = competitorSnapshot.data() ?? {};
+      const existingReceipt = readoutReceiptSnapshot?.data() ?? {};
+      const existingAssignment = assignmentSnapshot.data() ?? {};
+      if (
+        !atomicKeysEnabled ||
+        !readoutReceiptSnapshot?.exists ||
+        existingCompetitor.competitionId !== competitionId ||
+        existingCompetitor.competitorId !== competitorId ||
+        existingCompetitor.readoutReceiptId !==
+          readoutReceiptPromotion.clientReadoutId ||
+        existingCompetitor.ownerUid !== actorUid ||
+        existingCompetitor.siNumber !== assignmentSiNumber ||
+        existingCompetitor.cardSeries !== input.cardSeries ||
+        existingReceipt.status !== 'PROCESSED' ||
+        existingReceipt.receiptId !==
+          readoutReceiptPromotion.clientReadoutId ||
+        existingReceipt.clientReadoutId !==
+          readoutReceiptPromotion.clientReadoutId ||
+        existingReceipt.competitionId !== competitionId ||
+        existingReceipt.competitorId !== competitorId ||
+        existingReceipt.currentCompetitorId !== competitorId ||
+        existingReceipt.siNumber !== assignmentSiNumber ||
+        existingReceipt.cardSeries !== input.cardSeries ||
+        existingReceipt.stationCode !== readoutReceiptPromotion.stationCode ||
+        existingReceipt.checkTimeSec !==
+          readoutReceiptPromotion.checkTimeSec ||
+        existingReceipt.startTimeSec !==
+          readoutReceiptPromotion.startTimeSec ||
+        existingReceipt.finishTimeSec !==
+          readoutReceiptPromotion.finishTimeSec ||
+        JSON.stringify(existingReceipt.punchCodes) !==
+          JSON.stringify(readoutReceiptPromotion.punchCodes) ||
+        JSON.stringify(existingReceipt.punchTimes) !==
+          JSON.stringify(readoutReceiptPromotion.punchTimes) ||
+        !matchesRawPayloadIdentity(
+          existingReceipt,
+          readoutReceiptPromotion.rawHex,
+          readoutReceiptPromotion.rawPayloadDigest
+        ) ||
+        existingAssignment.competitionId !== competitionId ||
+        existingAssignment.siNumber !== assignmentSiNumber ||
+        existingAssignment.competitorId !== competitorId ||
+        existingAssignment.competitorDocumentId !== competitorId ||
+        existingAssignment.cardSeries !== input.cardSeries ||
+        existingAssignment.ownerUid !== actorUid ||
+        existingAssignment.state !== 'ACTIVE' ||
+        existingAssignment.schemaVersion !== SI_CARD_ASSIGNMENT_SCHEMA_VERSION
+      ) {
+        throw new CompetitorCreationError(409, 'Competitor ID is already in use.');
+      }
+      return {
+        runnerDbEntry: null,
+        previousRunnerSiNumber: null,
+        readoutReceiptId: readoutReceiptPromotion.clientReadoutId,
+      };
     }
     if (readoutReceiptPromotion) {
       const receipt = readoutReceiptSnapshot?.data();
@@ -440,6 +505,74 @@ export async function createCompetitorWithAssignment(
       currentFinishedCount < 0
     ) {
       throw new CompetitorCreationError(409, 'Competition counters are invalid.');
+    }
+
+    let logicalKeyStatus: CompetitorCreationResult['logicalKeyStatus'];
+    if (atomicKeysEnabled && readoutReceiptPromotion && readoutReceiptRef) {
+      const promotedReceipt = readoutReceiptSnapshot?.data() ?? {};
+      if (
+        typeof promotedReceipt.ownerUid === 'string' &&
+        VALID_ID.test(promotedReceipt.ownerUid)
+      ) {
+        const oldKeyInput: LogicalReadoutKeyInput = {
+          competitionId,
+          competitorId: '',
+          currentCompetitorId: '',
+          actorUid: promotedReceipt.ownerUid,
+          siNumber: assignmentSiNumber,
+          cardSeries: input.cardSeries,
+          checkTimeSec: readoutReceiptPromotion.checkTimeSec,
+          startTimeSec: readoutReceiptPromotion.startTimeSec,
+          finishTimeSec: readoutReceiptPromotion.finishTimeSec,
+          punchCodes: readoutReceiptPromotion.punchCodes,
+          punchTimes: readoutReceiptPromotion.punchTimes,
+        };
+        const newKeyInput: LogicalReadoutKeyInput = {
+          competitionId,
+          competitorId,
+          currentCompetitorId: competitorId,
+          siNumber: assignmentSiNumber,
+          cardSeries: input.cardSeries,
+          checkTimeSec: readoutReceiptPromotion.checkTimeSec,
+          startTimeSec: readoutReceiptPromotion.startTimeSec,
+          finishTimeSec: readoutReceiptPromotion.finishTimeSec,
+          punchCodes: readoutReceiptPromotion.punchCodes,
+          punchTimes: readoutReceiptPromotion.punchTimes,
+        };
+        const aliasOutcome = await reassignLogicalReadoutKeyAliasInTransaction(
+          firestore,
+          transaction,
+          {
+            competitionId,
+            clientReadoutId: readoutReceiptPromotion.clientReadoutId,
+            oldKeyInput,
+            newKeyInput,
+            oldCurrentCompetitorId: UNOWNED_RECEIPT_OWNER,
+            newCurrentCompetitorId: competitorId,
+          }
+        );
+        if (
+          aliasOutcome.status === 'CONFLICT' ||
+          aliasOutcome.status === 'ALREADY_EXISTS'
+        ) {
+          throw new CompetitorCreationError(
+            409,
+            aliasOutcome.status === 'CONFLICT'
+              ? aliasOutcome.message
+              : 'The target logical readout key is already occupied.'
+          );
+        }
+        if (aliasOutcome.status === 'RETRYABLE_ERROR') {
+          throw new CompetitorCreationError(
+            503,
+            'The readout receipt promotion could not be completed. Retry the operation.'
+          );
+        }
+        logicalKeyStatus =
+          aliasOutcome.status === 'RESERVED' ? 'MOVED' : 'LEGACY_NO_KEY';
+      } else {
+        logicalKeyStatus = 'LEGACY_NO_KEY';
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -598,6 +731,7 @@ export async function createCompetitorWithAssignment(
       ...(readoutReceiptPromotion
         ? { readoutReceiptId: readoutReceiptPromotion.clientReadoutId }
         : {}),
+      ...(logicalKeyStatus ? { logicalKeyStatus } : {}),
     };
   });
 }

@@ -2,6 +2,8 @@ import {
   FieldValue,
   type Firestore,
   type DocumentReference,
+  type DocumentSnapshot,
+  type Transaction,
 } from 'firebase-admin/firestore';
 import {
   createLogicalReadoutKeyHash,
@@ -15,6 +17,7 @@ import {
   resolveReceiptOwner,
   UNOWNED_RECEIPT_OWNER,
 } from '../utils/readoutIdentity';
+import { isRetryableLogicalReadoutTransactionError } from './logicalReadoutKeyFeatureFlag';
 
 export type LogicalReadoutReservationOutcome =
   | {
@@ -28,6 +31,7 @@ export type LogicalReadoutReservationOutcome =
       keyHash: string;
       receiptId: string;
       existingReceiptId: string;
+      existingReceiptData?: Record<string, unknown>;
     }
   | {
       status: 'CONFLICT';
@@ -59,6 +63,16 @@ export interface LogicalReadoutReassignmentInput {
   newCurrentCompetitorId: string;
   actorUid?: string;
 }
+
+export type LogicalReadoutKeyAliasOutcome =
+  | LogicalReadoutReservationOutcome
+  | {
+      status: 'NOT_FOUND';
+      keyHash: string;
+      receiptId: string;
+      existingReceiptId: null;
+      message: string;
+    };
 
 function requireValidId(value: unknown, label: string): string {
   if (
@@ -173,8 +187,9 @@ function keyDocument(
   };
 }
 
-export async function reserveLogicalReadoutKeyAndReceipt(
+export async function reserveLogicalReadoutKeyInTransaction(
   firestore: Firestore,
+  transaction: Transaction,
   input: LogicalReadoutReservationInput
 ): Promise<LogicalReadoutReservationOutcome> {
   let keyHash = '';
@@ -197,87 +212,132 @@ export async function reserveLogicalReadoutKeyAndReceipt(
     input.clientReadoutId
   );
 
+  let keySnapshot: DocumentSnapshot;
+  let receiptSnapshot: DocumentSnapshot;
   try {
-    return await firestore.runTransaction(async (transaction) => {
-      const [keySnapshot, receiptSnapshot] = await Promise.all([
-        transaction.get(keyRef),
-        transaction.get(receiptRef),
-      ]);
+    [keySnapshot, receiptSnapshot] = await Promise.all([
+      transaction.get(keyRef),
+      transaction.get(receiptRef),
+    ]);
+  } catch (error) {
+    if (!isRetryableLogicalReadoutTransactionError(error)) throw error;
+    return {
+      status: 'RETRYABLE_ERROR',
+      keyHash,
+      receiptId: input.clientReadoutId,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
 
-      if (keySnapshot.exists) {
-        const keyData = keySnapshot.data();
-        const ownerScope = resolveLogicalReadoutOwnerScope(input.keyInput);
-        const expectedCurrentOwner = resolveReceiptOwner(input.keyInput);
-        const expectedOriginalOwner =
-          ownerScope.owner === UNOWNED_RECEIPT_OWNER
-            ? ''
-            : input.keyInput.competitorId;
-        if (
-          !isLogicalReadoutKeyDocument(keyData) ||
-          keyData.keyHash !== keyHash ||
-          keyData.siNumber !== input.keyInput.siNumber ||
-          keyData.competitorId !== expectedOriginalOwner ||
-          keyData.currentCompetitorId !==
-            (expectedCurrentOwner === UNOWNED_RECEIPT_OWNER
-              ? ''
-              : expectedCurrentOwner) ||
-          (ownerScope.actorUid !== null &&
-            keyData.actorUid !== ownerScope.actorUid)
-        ) {
-          return {
-            status: 'CONFLICT',
-            keyHash,
-            receiptId: input.clientReadoutId,
-            existingReceiptId: null,
-            message: 'The logical key document is inconsistent.',
-          };
-        }
-        const existingReceiptRef = getReceiptRef(
-          firestore,
-          input.competitionId,
-          keyData.clientReadoutId
-        );
-        const existingReceiptSnapshot = await transaction.get(existingReceiptRef);
-        if (!existingReceiptSnapshot.exists) {
-          return {
-            status: 'CONFLICT',
-            keyHash,
-            receiptId: input.clientReadoutId,
-            existingReceiptId: keyData.clientReadoutId,
-            message: 'The key exists but its receipt is missing.',
-          };
-        }
-        return {
-          status: 'ALREADY_EXISTS',
-          keyHash,
-          receiptId: input.clientReadoutId,
-          existingReceiptId: keyData.clientReadoutId,
-        };
-      }
-
-      if (receiptSnapshot.exists) {
-        return {
-          status: 'CONFLICT',
-          keyHash,
-          receiptId: input.clientReadoutId,
-          existingReceiptId: input.clientReadoutId,
-          message: 'The receipt exists but its logical key is missing.',
-        };
-      }
-
-      transaction.create(keyRef, keyDocument(input, keyHash));
-      transaction.create(receiptRef, {
-        ...input.receiptData,
-        createdAt: FieldValue.serverTimestamp(),
-      });
-
+  if (keySnapshot.exists) {
+    const keyData = keySnapshot.data();
+    const ownerScope = resolveLogicalReadoutOwnerScope(input.keyInput);
+    const expectedCurrentOwner = resolveReceiptOwner(input.keyInput);
+    const expectedOriginalOwner =
+      ownerScope.owner === UNOWNED_RECEIPT_OWNER
+        ? ''
+        : input.keyInput.competitorId;
+    if (
+      !isLogicalReadoutKeyDocument(keyData) ||
+      keyData.keyHash !== keyHash ||
+      keyData.siNumber !== input.keyInput.siNumber ||
+      keyData.competitorId !== expectedOriginalOwner ||
+      keyData.currentCompetitorId !==
+        (expectedCurrentOwner === UNOWNED_RECEIPT_OWNER
+          ? ''
+          : expectedCurrentOwner) ||
+      (ownerScope.actorUid !== null &&
+        keyData.actorUid !== ownerScope.actorUid)
+    ) {
       return {
-        status: 'RESERVED',
+        status: 'CONFLICT',
         keyHash,
         receiptId: input.clientReadoutId,
         existingReceiptId: null,
+        message: 'The logical key document is inconsistent.',
       };
-    });
+    }
+    const existingReceiptRef = getReceiptRef(
+      firestore,
+      input.competitionId,
+      keyData.clientReadoutId
+    );
+    let existingReceiptSnapshot: DocumentSnapshot;
+    try {
+      existingReceiptSnapshot = await transaction.get(existingReceiptRef);
+    } catch (error) {
+      if (!isRetryableLogicalReadoutTransactionError(error)) throw error;
+      return {
+        status: 'RETRYABLE_ERROR',
+        keyHash,
+        receiptId: input.clientReadoutId,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+    if (!existingReceiptSnapshot.exists) {
+      return {
+        status: 'CONFLICT',
+        keyHash,
+        receiptId: input.clientReadoutId,
+        existingReceiptId: keyData.clientReadoutId,
+        message: 'The key exists but its receipt is missing.',
+      };
+    }
+    return {
+      status: 'ALREADY_EXISTS',
+      keyHash,
+      receiptId: input.clientReadoutId,
+      existingReceiptId: keyData.clientReadoutId,
+      existingReceiptData: existingReceiptSnapshot.data() ?? {},
+    };
+  }
+
+  if (receiptSnapshot.exists) {
+    return {
+      status: 'CONFLICT',
+      keyHash,
+      receiptId: input.clientReadoutId,
+      existingReceiptId: input.clientReadoutId,
+      message: 'The receipt exists but its logical key is missing.',
+    };
+  }
+
+  transaction.create(keyRef, keyDocument(input, keyHash));
+  transaction.create(receiptRef, {
+    ...input.receiptData,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  return {
+    status: 'RESERVED',
+    keyHash,
+    receiptId: input.clientReadoutId,
+    existingReceiptId: null,
+  };
+}
+
+export async function reserveLogicalReadoutKeyAndReceipt(
+  firestore: Firestore,
+  input: LogicalReadoutReservationInput
+): Promise<LogicalReadoutReservationOutcome> {
+  let keyHash = '';
+  try {
+    validateReservationInput(input);
+    keyHash = await createLogicalReadoutKeyHash(input.keyInput);
+  } catch (error) {
+    return {
+      status: 'CONFLICT',
+      keyHash,
+      receiptId: input.clientReadoutId,
+      existingReceiptId: null,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  try {
+    return await firestore.runTransaction((transaction) =>
+      reserveLogicalReadoutKeyInTransaction(firestore, transaction, input)
+    );
   } catch (error) {
     return {
       status: 'RETRYABLE_ERROR',
@@ -288,173 +348,187 @@ export async function reserveLogicalReadoutKeyAndReceipt(
   }
 }
 
-export async function reassignLogicalReadoutKeyAlias(
+export async function reassignLogicalReadoutKeyAliasInTransaction(
   firestore: Firestore,
+  transaction: Transaction,
   input: LogicalReadoutReassignmentInput
-): Promise<LogicalReadoutReservationOutcome> {
-  const oldKeyHash = await createLogicalReadoutKeyHash(
-    input.oldKeyInput
-  );
-  const newKeyHash = await createLogicalReadoutKeyHash(
-    input.newKeyInput
-  );
-  const oldKeyRef = getKeyRef(
-    firestore,
-    input.competitionId,
-    oldKeyHash
-  );
-  const newKeyRef = getKeyRef(
-    firestore,
-    input.competitionId,
-    newKeyHash
-  );
-  const receiptRef = getReceiptRef(
-    firestore,
-    input.competitionId,
-    input.clientReadoutId
-  );
-
+): Promise<LogicalReadoutKeyAliasOutcome> {
   try {
-    return await firestore.runTransaction(async (transaction) => {
-      const [oldKeySnapshot, newKeySnapshot, receiptSnapshot] =
-        await Promise.all([
-          transaction.get(oldKeyRef),
-          transaction.get(newKeyRef),
-          transaction.get(receiptRef),
-        ]);
+    const oldKeyHash = await createLogicalReadoutKeyHash(input.oldKeyInput);
+    const newKeyHash = await createLogicalReadoutKeyHash(input.newKeyInput);
+    const oldKeyRef = getKeyRef(firestore, input.competitionId, oldKeyHash);
+    const newKeyRef = getKeyRef(firestore, input.competitionId, newKeyHash);
+    const receiptRef = getReceiptRef(
+      firestore,
+      input.competitionId,
+      input.clientReadoutId
+    );
+    const [oldKeySnapshot, newKeySnapshot, receiptSnapshot] = await Promise.all([
+      transaction.get(oldKeyRef),
+      transaction.get(newKeyRef),
+      transaction.get(receiptRef),
+    ]);
 
-      if (!oldKeySnapshot.exists || !receiptSnapshot.exists) {
-        return {
-          status: 'CONFLICT',
-          keyHash: oldKeyHash,
-          receiptId: input.clientReadoutId,
-          existingReceiptId: null,
-          message: 'The old key or receipt does not exist.',
-        };
-      }
-
-      const oldKeyData = oldKeySnapshot.data();
-      const receiptData = receiptSnapshot.data();
-      const oldOwnerScope = resolveLogicalReadoutOwnerScope(input.oldKeyInput);
-      const oldExpectedOwner = resolveReceiptOwner(input.oldKeyInput);
-      if (
-        !isLogicalReadoutKeyDocument(oldKeyData) ||
-        oldKeyData.keyHash !== oldKeyHash ||
-        oldKeyData.clientReadoutId !== input.clientReadoutId ||
-        oldKeyData.currentCompetitorId !== input.oldCurrentCompetitorId ||
-        oldKeyData.siNumber !== input.oldKeyInput.siNumber ||
-        (oldOwnerScope.actorUid !== null &&
-          oldKeyData.actorUid !== oldOwnerScope.actorUid) ||
-        (oldExpectedOwner === UNOWNED_RECEIPT_OWNER
-          ? oldKeyData.competitorId !== ''
-          : oldKeyData.competitorId !== input.oldKeyInput.competitorId)
-      ) {
-        return {
-          status: 'CONFLICT',
-          keyHash: oldKeyHash,
-          receiptId: input.clientReadoutId,
-          existingReceiptId: null,
-          message: 'The old key alias is inconsistent.',
-        };
-      }
-
-      if (
-        receiptData?.receiptId !== input.clientReadoutId ||
-        receiptData?.clientReadoutId !== input.clientReadoutId ||
-        receiptData?.siNumber !== input.oldKeyInput.siNumber ||
-        receiptData?.competitorId !== input.oldKeyInput.competitorId ||
-        receiptData?.currentCompetitorId !== input.oldCurrentCompetitorId
-      ) {
-        return {
-          status: 'CONFLICT',
-          keyHash: oldKeyHash,
-          receiptId: input.clientReadoutId,
-          existingReceiptId: null,
-          message: 'The receipt owner does not match the old key alias.',
-        };
-      }
-
-      if (newKeySnapshot.exists) {
-        const newKeyData = newKeySnapshot.data();
-        if (
-          !isLogicalReadoutKeyDocument(newKeyData) ||
-          newKeyData.keyHash !== newKeyHash
-        ) {
-          return {
-            status: 'CONFLICT',
-            keyHash: newKeyHash,
-            receiptId: input.clientReadoutId,
-            existingReceiptId: null,
-            message: 'The new key document is inconsistent.',
-          };
-        }
-        const existingReceiptRef = getReceiptRef(
-          firestore,
-          input.competitionId,
-          newKeyData.clientReadoutId
-        );
-        const existingReceiptSnapshot = await transaction.get(existingReceiptRef);
-        if (!existingReceiptSnapshot.exists) {
-          return {
-            status: 'CONFLICT',
-            keyHash: newKeyHash,
-            receiptId: input.clientReadoutId,
-            existingReceiptId: newKeyData.clientReadoutId,
-            message: 'The new key exists but its receipt is missing.',
-          };
-        }
-        return {
-          status: 'ALREADY_EXISTS',
-          keyHash: newKeyHash,
-          receiptId: input.clientReadoutId,
-          existingReceiptId: newKeyData.clientReadoutId,
-        };
-      }
-
-      const newOwnerScope = resolveLogicalReadoutOwnerScope(input.newKeyInput);
-      const newKeyData = {
-        ...oldKeyData,
-        keyHash: newKeyHash,
-        currentCompetitorId: input.newCurrentCompetitorId,
-        ...(newOwnerScope.actorUid
-          ? { actorUid: newOwnerScope.actorUid }
-          : {}),
-        createdAt: FieldValue.serverTimestamp(),
-      };
-      if (newOwnerScope.actorUid === null) {
-        delete newKeyData.actorUid;
-      }
-      if (
-        newKeyData.siNumber !== input.newKeyInput.siNumber ||
-        newKeyData.competitorId !== input.newKeyInput.competitorId ||
-        newKeyData.currentCompetitorId !== input.newCurrentCompetitorId
-      ) {
-        return {
-          status: 'CONFLICT',
-          keyHash: newKeyHash,
-          receiptId: input.clientReadoutId,
-          existingReceiptId: null,
-          message: 'The new key alias is inconsistent.',
-        };
-      }
-      transaction.create(newKeyRef, newKeyData);
-      transaction.delete(oldKeyRef);
-      transaction.update(receiptRef, {
-        currentCompetitorId: input.newCurrentCompetitorId,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
+    if (!receiptSnapshot.exists) {
       return {
-        status: 'RESERVED',
+        status: 'CONFLICT',
+        keyHash: oldKeyHash,
+        receiptId: input.clientReadoutId,
+        existingReceiptId: null,
+        message: 'The receipt does not exist.',
+      };
+    }
+
+    const receiptData = receiptSnapshot.data();
+    const resolvedOwner = resolveReceiptOwner(receiptData ?? {});
+    if (
+      receiptData?.receiptId !== input.clientReadoutId ||
+      receiptData?.clientReadoutId !== input.clientReadoutId ||
+      receiptData?.siNumber !== input.oldKeyInput.siNumber ||
+      receiptData?.competitorId !== input.oldKeyInput.competitorId ||
+      resolvedOwner !== input.oldCurrentCompetitorId
+    ) {
+      return {
+        status: 'CONFLICT',
+        keyHash: oldKeyHash,
+        receiptId: input.clientReadoutId,
+        existingReceiptId: null,
+        message: 'The receipt owner does not match the old key alias.',
+      };
+    }
+
+    if (newKeySnapshot.exists) {
+      const newKeyData = newKeySnapshot.data();
+      return {
+        status: 'CONFLICT',
+        keyHash: newKeyHash,
+        receiptId: input.clientReadoutId,
+        existingReceiptId:
+          isLogicalReadoutKeyDocument(newKeyData) &&
+          newKeyData.keyHash === newKeyHash
+            ? newKeyData.clientReadoutId
+            : null,
+        message: 'The target logical readout key is already occupied.',
+      };
+    }
+
+    if (!oldKeySnapshot.exists) {
+      return {
+        status: 'NOT_FOUND',
+        keyHash: oldKeyHash,
+        receiptId: input.clientReadoutId,
+        existingReceiptId: null,
+        message: 'The receipt has no logical key alias to move.',
+      };
+    }
+
+    const oldKeyData = oldKeySnapshot.data();
+    const oldOwnerScope = resolveLogicalReadoutOwnerScope(input.oldKeyInput);
+    const oldExpectedOwner = resolveReceiptOwner(input.oldKeyInput);
+    const expectedOldKeyCurrentOwner =
+      oldExpectedOwner === UNOWNED_RECEIPT_OWNER
+        ? ''
+        : input.oldCurrentCompetitorId;
+    if (
+      !isLogicalReadoutKeyDocument(oldKeyData) ||
+      oldKeyData.keyHash !== oldKeyHash ||
+      oldKeyData.clientReadoutId !== input.clientReadoutId ||
+      oldKeyData.currentCompetitorId !== expectedOldKeyCurrentOwner ||
+      oldKeyData.siNumber !== input.oldKeyInput.siNumber ||
+      (oldOwnerScope.actorUid !== null &&
+        oldKeyData.actorUid !== oldOwnerScope.actorUid) ||
+      (oldExpectedOwner === UNOWNED_RECEIPT_OWNER
+        ? oldKeyData.competitorId !== ''
+        : oldKeyData.competitorId !== input.oldKeyInput.competitorId)
+    ) {
+      return {
+        status: 'CONFLICT',
+        keyHash: oldKeyHash,
+        receiptId: input.clientReadoutId,
+        existingReceiptId: null,
+        message: 'The old key alias is inconsistent.',
+      };
+    }
+
+    const newOwnerScope = resolveLogicalReadoutOwnerScope(input.newKeyInput);
+    const newOriginalOwner =
+      typeof input.newKeyInput.competitorId === 'string' &&
+      /^[a-zA-Z0-9_-]{1,128}$/.test(input.newKeyInput.competitorId)
+        ? input.newKeyInput.competitorId
+        : '';
+    const newCurrentOwner = resolveReceiptOwner(input.newKeyInput);
+    const newKeyData = {
+      ...oldKeyData,
+      keyHash: newKeyHash,
+      competitorId: newOriginalOwner,
+      currentCompetitorId:
+        newCurrentOwner === UNOWNED_RECEIPT_OWNER ? '' : newCurrentOwner,
+      ...(newOwnerScope.actorUid ? { actorUid: newOwnerScope.actorUid } : {}),
+      createdAt: FieldValue.serverTimestamp(),
+    };
+    if (newOwnerScope.actorUid === null) {
+      delete newKeyData.actorUid;
+    }
+    if (
+      newKeyData.siNumber !== input.newKeyInput.siNumber ||
+      newKeyData.competitorId !== newOriginalOwner ||
+      newKeyData.currentCompetitorId !== input.newCurrentCompetitorId
+    ) {
+      return {
+        status: 'CONFLICT',
         keyHash: newKeyHash,
         receiptId: input.clientReadoutId,
         existingReceiptId: null,
+        message: 'The new key alias is inconsistent.',
       };
+    }
+
+    transaction.create(newKeyRef, newKeyData);
+    transaction.delete(oldKeyRef);
+    return {
+      status: 'RESERVED',
+      keyHash: newKeyHash,
+      receiptId: input.clientReadoutId,
+      existingReceiptId: null,
+    };
+  } catch (error) {
+    return {
+      status: 'RETRYABLE_ERROR',
+      keyHash: '',
+      receiptId: input.clientReadoutId,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function reassignLogicalReadoutKeyAlias(
+  firestore: Firestore,
+  input: LogicalReadoutReassignmentInput
+): Promise<LogicalReadoutKeyAliasOutcome> {
+  try {
+    const receiptRef = getReceiptRef(
+      firestore,
+      input.competitionId,
+      input.clientReadoutId
+    );
+    return await firestore.runTransaction(async (transaction) => {
+      const outcome = await reassignLogicalReadoutKeyAliasInTransaction(
+        firestore,
+        transaction,
+        input
+      );
+      if (outcome.status === 'RESERVED') {
+        transaction.update(receiptRef, {
+          currentCompetitorId: input.newCurrentCompetitorId,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      return outcome;
     });
   } catch (error) {
     return {
       status: 'RETRYABLE_ERROR',
-      keyHash: oldKeyHash,
+      keyHash: '',
       receiptId: input.clientReadoutId,
       message: error instanceof Error ? error.message : String(error),
     };

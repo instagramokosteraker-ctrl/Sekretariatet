@@ -1,7 +1,21 @@
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import {
+  createLogicalReadoutKeyHash,
+  type LogicalReadoutKeyInput,
+} from '../utils/logicalReadoutKey';
+import { createRawPayloadDigest } from '../utils/readoutIdentity';
 import {
   createReadoutCompetitorFromRunnerDb,
   type ReadoutAutoCreateInput,
@@ -19,6 +33,14 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
     if (!host) throw new Error('FIRESTORE_EMULATOR_HOST is required for this test.');
     const [hostname, port] = host.split(':');
     firestore.settings({ host: `${hostname}:${port}`, ssl: false });
+  });
+
+  beforeEach(() => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'false');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   afterAll(async () => {
@@ -173,6 +195,9 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
         punchCodes: fixture.request.punchCodes,
         punchTimes: fixture.request.punchTimes,
       });
+      expect(
+        (await fixture.competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(0);
 
       const replay = await createReadoutCompetitorFromRunnerDb(
         firestore,
@@ -239,6 +264,7 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
   });
 
   it('handles concurrent logical autocreate attempts without creating a duplicate competitor', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
     const fixture = await seedReadout();
     const secondReceiptId = `ro_${randomUUID().replace(/-/g, '')}`;
     try {
@@ -270,6 +296,46 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
       expect(
         (await fixture.competitionRef.collection('readoutReceipts').get()).size
       ).toBe(1);
+      expect(
+        (await fixture.competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 20000);
+
+  it('reserves an owned key and retains the raw payload digest when enabled', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
+    const fixture = await seedReadout();
+    const request = {
+      ...fixture.request,
+      rawPayloadDigest: await createRawPayloadDigest(fixture.request.rawHex),
+    };
+    try {
+      const result = await createReadoutCompetitorFromRunnerDb(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.receiptId,
+        request
+      );
+      const replay = await createReadoutCompetitorFromRunnerDb(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.receiptId,
+        request
+      );
+
+      expect(result.status).toBe('PROCESSED');
+      expect(replay.replayed).toBe(true);
+      expect(
+        (await fixture.competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(1);
+      expect((await fixture.receiptRef.get()).data()).toMatchObject({
+        rawPayloadDigest: request.rawPayloadDigest,
+        rawHex: request.rawHex,
+      });
     } finally {
       await fixture.cleanup();
     }
@@ -292,6 +358,7 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
         bib: null,
         replayed: false,
       });
+
       expect((await fixture.receiptRef.get()).data()).toMatchObject({
         status: 'UNKNOWN',
         ownerUid: fixture.actorUid,
@@ -322,6 +389,92 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
       expect((await fixture.assignmentRef.get()).data()?.ownerUid).toBe(
         'usr_other_owner'
       );
+      expect((await fixture.competitionRef.get()).data()?.competitorCount).toBe(0);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('scopes enabled unowned UNKNOWN receipts to the actor', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
+    const fixture = await seedReadout({ expectedName: 'Stale Runner Name' });
+    try {
+      const result = await createReadoutCompetitorFromRunnerDb(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.receiptId,
+        fixture.request
+      );
+
+      expect(result.status).toBe('UNKNOWN');
+      expect(
+        (await fixture.competitionRef.collection('logicalReadoutKeys').get())
+          .docs[0]?.data()
+      ).toMatchObject({
+        actorUid: fixture.actorUid,
+        competitorId: '',
+        currentCompetitorId: '',
+      });
+      expect((await fixture.receiptRef.get()).data()?.currentCompetitorId).toBe('');
+      expect((await fixture.competitorRef.get()).exists).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('does not create competitor or result documents when reservation conflicts', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
+    const fixture = await seedReadout();
+    const keyInput: LogicalReadoutKeyInput = {
+      competitionId: fixture.competitionId,
+      competitorId: fixture.competitorId,
+      currentCompetitorId: fixture.competitorId,
+      actorUid: fixture.actorUid,
+      siNumber: fixture.siNumber,
+      cardSeries: fixture.request.cardSeries,
+      checkTimeSec: fixture.request.checkTimeSec,
+      startTimeSec: fixture.request.startTimeSec,
+      finishTimeSec: fixture.request.finishTimeSec,
+      punchCodes: fixture.request.punchCodes,
+      punchTimes: fixture.request.punchTimes,
+    };
+    try {
+      const keyHash = await createLogicalReadoutKeyHash(keyInput);
+      await fixture.competitionRef
+        .collection('logicalReadoutKeys')
+        .doc(keyHash)
+        .set({
+          keyHash,
+          clientReadoutId: `ro_missing_${randomUUID().replace(/-/g, '')}`,
+          competitorId: fixture.competitorId,
+          currentCompetitorId: fixture.competitorId,
+          siNumber: fixture.siNumber,
+          createdAt: new Date(),
+          schemaVersion: 1,
+        });
+
+      await expect(
+        createReadoutCompetitorFromRunnerDb(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.receiptId,
+          fixture.request
+        )
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      expect((await fixture.competitorRef.get()).exists).toBe(false);
+      expect((await fixture.assignmentRef.get()).exists).toBe(false);
+      expect((await fixture.receiptRef.get()).exists).toBe(false);
+      expect(
+        (
+          await fixture.competitionRef
+            .collection('publicResults')
+            .doc(fixture.competitorId)
+            .get()
+        ).exists
+      ).toBe(false);
       expect((await fixture.competitionRef.get()).data()?.competitorCount).toBe(0);
     } finally {
       await fixture.cleanup();

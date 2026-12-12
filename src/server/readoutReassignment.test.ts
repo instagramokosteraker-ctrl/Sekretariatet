@@ -1,7 +1,12 @@
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createLogicalReadoutKeyHash,
+  LOGICAL_READOUT_KEY_SCHEMA_VERSION,
+  type LogicalReadoutKeyInput,
+} from '../utils/logicalReadoutKey';
 import {
   listReadoutReassignmentAudits,
   reassignReadoutResult,
@@ -9,11 +14,16 @@ import {
 } from './readoutReassignment';
 
 const emulatorDescribe = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
+const ATOMIC_KEYS_FLAG = 'ENABLE_ATOMIC_LOGICAL_READOUT_KEYS';
 
 emulatorDescribe('reassignReadoutResult', () => {
   const projectId = 'demo-passersi-readout-reassignment-tests';
   const app = initializeApp({ projectId }, `readout-reassignment-${randomUUID()}`);
   const firestore = getFirestore(app);
+
+  beforeEach(() => {
+    vi.stubEnv(ATOMIC_KEYS_FLAG, 'false');
+  });
 
   beforeAll(async () => {
     const host = process.env.FIRESTORE_EMULATOR_HOST;
@@ -228,6 +238,311 @@ emulatorDescribe('reassignReadoutResult', () => {
   ) {
     return { operationId, targetCompetitorId, reason };
   }
+
+  async function seedLogicalKey(
+    fixture: Awaited<ReturnType<typeof seedReassignment>>,
+    currentCompetitorId = fixture.annaId
+  ) {
+    const keyInput: LogicalReadoutKeyInput = {
+      competitionId: fixture.competitionId,
+      competitorId: fixture.annaId,
+      currentCompetitorId,
+      siNumber: fixture.receiptData.siNumber,
+      cardSeries: fixture.receiptData.cardSeries,
+      checkTimeSec: fixture.receiptData.checkTimeSec,
+      startTimeSec: fixture.receiptData.startTimeSec,
+      finishTimeSec: fixture.receiptData.finishTimeSec,
+      punchCodes: fixture.receiptData.punchCodes,
+      punchTimes: fixture.receiptData.punchTimes,
+    };
+    const keyHash = await createLogicalReadoutKeyHash(keyInput);
+    await fixture.receiptRef.update({ currentCompetitorId });
+    await fixture.competitionRef
+      .collection('logicalReadoutKeys')
+      .doc(keyHash)
+      .set({
+        keyHash,
+        clientReadoutId: fixture.readoutId,
+        competitorId: fixture.annaId,
+        currentCompetitorId,
+        siNumber: fixture.receiptData.siNumber,
+        createdAt: Timestamp.now(),
+        schemaVersion: LOGICAL_READOUT_KEY_SCHEMA_VERSION,
+      });
+    return { keyHash, keyInput };
+  }
+
+  async function seedOccupiedTargetKey(
+    fixture: Awaited<ReturnType<typeof seedReassignment>>
+  ) {
+    const keyInput: LogicalReadoutKeyInput = {
+      competitionId: fixture.competitionId,
+      competitorId: fixture.annaId,
+      currentCompetitorId: fixture.erikId,
+      siNumber: fixture.receiptData.siNumber,
+      cardSeries: fixture.receiptData.cardSeries,
+      checkTimeSec: fixture.receiptData.checkTimeSec,
+      startTimeSec: fixture.receiptData.startTimeSec,
+      finishTimeSec: fixture.receiptData.finishTimeSec,
+      punchCodes: fixture.receiptData.punchCodes,
+      punchTimes: fixture.receiptData.punchTimes,
+    };
+    const keyHash = await createLogicalReadoutKeyHash(keyInput);
+    const clientReadoutId = `ro_other_${randomUUID().replace(/-/g, '')}`;
+    await fixture.competitionRef
+      .collection('logicalReadoutKeys')
+      .doc(keyHash)
+      .set({
+        keyHash,
+        clientReadoutId,
+        competitorId: fixture.annaId,
+        currentCompetitorId: fixture.erikId,
+        siNumber: fixture.receiptData.siNumber,
+        createdAt: Timestamp.now(),
+        schemaVersion: LOGICAL_READOUT_KEY_SCHEMA_VERSION,
+      });
+    return { keyHash, clientReadoutId };
+  }
+
+  it('moves the logical key alias atomically and replays the same operation', async () => {
+    vi.stubEnv(ATOMIC_KEYS_FLAG, 'true');
+    const fixture = await seedReassignment();
+    try {
+      const { keyHash: oldKeyHash, keyInput } = await seedLogicalKey(fixture);
+      await fixture.receiptRef.update({
+        rawPayloadDigest: `sha256:${'a'.repeat(64)}`,
+      });
+      const newKeyHash = await createLogicalReadoutKeyHash({
+        ...keyInput,
+        currentCompetitorId: fixture.erikId,
+      });
+
+      const first = await reassignReadoutResult(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.readoutId,
+        request(fixture)
+      );
+      expect(first.status).toBe('APPLIED');
+      expect((await fixture.competitionRef
+        .collection('logicalReadoutKeys')
+        .doc(oldKeyHash)
+        .get()).exists).toBe(false);
+      expect((await fixture.competitionRef
+        .collection('logicalReadoutKeys')
+        .doc(newKeyHash)
+        .get()).data()).toMatchObject({
+        clientReadoutId: fixture.readoutId,
+        competitorId: fixture.annaId,
+        currentCompetitorId: fixture.erikId,
+      });
+      expect((await fixture.receiptRef.get()).data()).toMatchObject({
+        competitorId: fixture.annaId,
+        currentCompetitorId: fixture.erikId,
+        rawPayloadDigest: `sha256:${'a'.repeat(64)}`,
+        rawHex: '010203',
+      });
+
+      const replay = await reassignReadoutResult(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.readoutId,
+        request(fixture)
+      );
+      expect(replay.status).toBe('REPLAYED');
+      expect((await fixture.competitionRef
+        .collection('logicalReadoutKeys')
+        .get()).size).toBe(1);
+      await expect(
+        reassignReadoutResult(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.readoutId,
+          requestTo(
+            fixture.erikId,
+            `rr_${randomUUID().replace(/-/g, '')}`,
+            'Already assigned here'
+          )
+        )
+      ).rejects.toMatchObject({ statusCode: 400 });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('serializes concurrent retries without duplicating alias moves', async () => {
+    vi.stubEnv(ATOMIC_KEYS_FLAG, 'true');
+    const fixture = await seedReassignment();
+    try {
+      await seedLogicalKey(fixture);
+      const outcomes = await Promise.all([
+        reassignReadoutResult(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.readoutId,
+          request(fixture)
+        ),
+        reassignReadoutResult(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.readoutId,
+          request(fixture)
+        ),
+      ]);
+      expect(outcomes.map((outcome) => outcome.status).sort()).toEqual([
+        'APPLIED',
+        'REPLAYED',
+      ]);
+      const aliases = await fixture.competitionRef
+        .collection('logicalReadoutKeys')
+        .get();
+      expect(aliases.size).toBe(1);
+      expect(aliases.docs[0]?.data()).toMatchObject({
+        clientReadoutId: fixture.readoutId,
+        currentCompetitorId: fixture.erikId,
+      });
+      expect((await fixture.correctionsRef.get()).size).toBe(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('rejects a concurrent second reassignment to the now-current owner', async () => {
+    vi.stubEnv(ATOMIC_KEYS_FLAG, 'true');
+    const fixture = await seedReassignment();
+    try {
+      await seedLogicalKey(fixture);
+      const outcomes = await Promise.allSettled([
+        reassignReadoutResult(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.readoutId,
+          request(fixture)
+        ),
+        reassignReadoutResult(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.readoutId,
+          requestTo(
+            fixture.erikId,
+            `rr_${randomUUID().replace(/-/g, '')}`,
+            'Concurrent correction'
+          )
+        ),
+      ]);
+      expect(
+        outcomes.filter(
+          (outcome) =>
+            outcome.status === 'fulfilled' && outcome.value.status === 'APPLIED'
+        )
+      ).toHaveLength(1);
+      const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
+      expect(rejected).toMatchObject({
+        status: 'rejected',
+        reason: { statusCode: 400 },
+      });
+      const aliases = await fixture.competitionRef
+        .collection('logicalReadoutKeys')
+        .get();
+      expect(aliases.size).toBe(1);
+      expect(aliases.docs[0]?.data()).toMatchObject({
+        clientReadoutId: fixture.readoutId,
+        currentCompetitorId: fixture.erikId,
+      });
+      expect((await fixture.correctionsRef.get()).size).toBe(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('allows reassignment when a legacy receipt has no old logical key alias', async () => {
+    vi.stubEnv(ATOMIC_KEYS_FLAG, 'true');
+    const fixture = await seedReassignment();
+    try {
+      const result = await reassignReadoutResult(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.readoutId,
+        request(fixture)
+      );
+      expect(result.status).toBe('APPLIED');
+      expect((await fixture.receiptRef.get()).data()).toMatchObject({
+        competitorId: fixture.annaId,
+        currentCompetitorId: fixture.erikId,
+      });
+      expect(
+        (await fixture.competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(0);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('rolls back reassignment when the target key alias is occupied', async () => {
+    vi.stubEnv(ATOMIC_KEYS_FLAG, 'true');
+    const fixture = await seedReassignment();
+    try {
+      const { keyHash: oldKeyHash } = await seedLogicalKey(fixture);
+      const occupied = await seedOccupiedTargetKey(fixture);
+      await expect(
+        reassignReadoutResult(
+          firestore,
+          { uid: fixture.actorUid },
+          fixture.competitionId,
+          fixture.readoutId,
+          request(fixture)
+        )
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      expect((await fixture.receiptRef.get()).data()?.currentCompetitorId).toBe(
+        fixture.annaId
+      );
+      expect((await fixture.sourceRef.get()).data()?.status).toBe('OK');
+      expect((await fixture.targetRef.get()).data()?.status).toBe('REGISTERED');
+      expect((await fixture.correctionsRef.get()).size).toBe(0);
+      const aliases = fixture.competitionRef.collection('logicalReadoutKeys');
+      expect((await aliases.doc(oldKeyHash).get()).exists).toBe(true);
+      expect((await aliases.doc(occupied.keyHash).get()).data()?.clientReadoutId)
+        .toBe(occupied.clientReadoutId);
+      expect((await aliases.get()).size).toBe(2);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('does not read or mutate logical key aliases when the flag is disabled', async () => {
+    vi.stubEnv(ATOMIC_KEYS_FLAG, 'false');
+    const fixture = await seedReassignment();
+    try {
+      const { keyHash: oldKeyHash, keyInput } = await seedLogicalKey(fixture);
+      const newKeyHash = await createLogicalReadoutKeyHash({
+        ...keyInput,
+        currentCompetitorId: fixture.erikId,
+      });
+      const result = await reassignReadoutResult(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.readoutId,
+        request(fixture)
+      );
+      expect(result.status).toBe('APPLIED');
+      const aliases = fixture.competitionRef.collection('logicalReadoutKeys');
+      expect((await aliases.doc(oldKeyHash).get()).exists).toBe(true);
+      expect((await aliases.doc(newKeyHash).get()).exists).toBe(false);
+      expect((await aliases.get()).size).toBe(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
 
   it.each(['OK', 'MP', 'PRELIMINARY_FIN'] as const)(
     'reassigns Anna’s %s result to Erik and preserves readout and radio data',

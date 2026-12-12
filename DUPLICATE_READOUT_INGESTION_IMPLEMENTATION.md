@@ -448,50 +448,49 @@ The existing receipt-without-key conflict test remains in place.
 
 ### Rules expression-limit investigation
 
-The failing operation is the authorized READOUT result update in
-`firestore.rules.test.ts`: it changes result status/times, readout timestamp,
-and punch arrays on a competitor. The request matches
-`/competitions/{competitionId}/competitors/{competitorId}` and
-`isAllowedCompetitorUpdate()`. Firestore reports the 1000-expression limit
-while evaluating that update. This is a valid test fixture and expected
-permission, not an emulator-resource timeout.
+The failing operation is an authorized READOUT update to a competitor result.
+It matches `/competitions/{competitionId}/competitors/{competitorId}` and
+reaches `isAllowedCompetitorUpdate()`. The rule unconditionally ran
+`isValidCloudCompetitor(next)`, which revalidated the complete competitor
+schema—including fields the READOUT was not allowed to change—before checking
+the role-specific write whitelist. That large validator, combined with the
+common identity, timestamp, and parent checks, exceeded Firestore's
+1000-expression budget. In paired SI reassignment batches, running the same
+full validator alongside the assignment `getAfter()` consistency checks also
+consumed the shared budget.
 
-The same `firestore.rules` file is deployed to production, so direct client
-READOUT result updates following this rule path are at risk of being denied in
-production as well. Trusted Admin SDK ingestion bypasses these client rules;
-that does not make the direct-client rules path correct.
+The rule now dispatches mutually exclusive narrow update shapes before its
+full-schema fallback:
 
-Safe reductions made without changing authorization or assignment conditions:
+- READOUT result updates retain the result-field whitelist and validate status,
+  time bounds, readout timestamp, punch-array sizes, matching lengths, and the
+  first punch pair's types.
+- READOUT rental-return updates retain their two-field whitelist, require a
+  boolean value, and still require the READOUT role.
+- SI/card-series-only changes validate the identity values and still require
+  the owner/admin authorization plus the existing paired active/retired
+  assignment checks using `getAfter()`.
+- Manual-finish and general owner/admin changes still require
+  `isValidCloudCompetitor(next)`.
 
-- Cache the competitor key set and the update diff instead of recomputing them.
-- Reuse a single role-assignment `get()` rather than separate `exists()` and
-  `get()` checks; reuse the role lookup for READOUT and manual-finish gates.
-- Reuse the `getAfter()` result for active/retired assignment checks.
-- Check the role-specific gates before the owner/admin fallback; the allowed
-  predicate is unchanged.
-- Remove the redundant super-admin check after `isAdmin()`, which already
-  accepts any existing admin profile.
-
-These reduce repeated work but do not bring the full READOUT result update
-below the expression limit. Do not mask the error as an ordinary
-permission-denied result. The smallest remaining candidate is a dedicated
-field-level validator for the READOUT update whitelist, while retaining full
-schema validation for owner/admin edits and preserving assignment checks.
-Before adopting it, verify how legacy malformed competitor documents should
-behave; omitting validation of unchanged legacy fields would alter their
-update behavior.
+The common verified-user, ID, immutable identity/ownership, update timestamp,
+billing-field, parent-competition, and assignment-consistency checks remain.
+No new writable fields or roles were added. Narrow branches validate the
+fields they can change rather than revalidating unrelated unchanged fields;
+this avoids the expression overrun while preserving the field-level write
+restrictions. Tests specifically reject invalid result values and unauthorized
+competitor edits without treating the expression limit as a successful deny.
 
 ### Results
 
-`npm run test:emulator`:
+Latest `npm run test:emulator` results:
 
-- Vitest: **363 passed, 0 failed, 0 skipped** across 65 test files.
+- Vitest: **371 passed, 0 failed, 0 skipped** across 65 test files.
 - Reservation tests, including all three added conflict cases: executed and
   passed.
-- Rules suites: **3 passed, 1 failed**. Competitor deletion, public
-  projection, and logical readout key rules passed; the core rules suite failed
-  on the READOUT result update expression limit.
-- The command exits nonzero because of that core rules failure.
+- Rules suites: **4 passed, 0 failed**. This includes the core READOUT result,
+  rental/billing, SI reassignment, and unauthorized-update assertions.
+- The emulator command completed successfully.
 
 The earlier broad-run timeouts were test-environment issues: the default
 5-second per-test timeout and unconstrained parallel workers were inadequate
@@ -501,10 +500,554 @@ Phase 5C activation changes were made.
 
 ### Remaining production blockers
 
-- Resolve the production rules expression-limit failure without weakening
-  authorization, field validation, or assignment consistency.
-- Verify the rule fix against the full emulator rules suite.
 - Define legacy-key migration and retry reconciliation before enabling
   uniqueness enforcement.
-- Phase 5C remains disabled; production ingestion and autocreate do not reserve
-  logical keys.
+- Keep atomic-key reservation disabled until the Phase 5C reassignment and
+  rollout blockers below are resolved.
+
+## Phase 5C controlled opt-in preparation
+
+### Feature gate
+
+`ENABLE_ATOMIC_LOGICAL_READOUT_KEYS` is read by server-side ingestion code and
+enables reservation only when its value is exactly `true`. An unset variable
+or any other value uses the legacy behavior. `.env.example` sets it to
+`false`; no deployment configuration enables it.
+
+### Integrated ingestion paths
+
+The gate covers both trusted server paths:
+
+- `ingestReadout` for an existing competitor.
+- RunnerDb autocreate, including actor-scoped `UNKNOWN` receipts.
+
+When enabled, each path computes the logical key from the canonical
+fingerprint and effective current owner. The reservation and receipt creation
+share the Firestore transaction with the related result/competitor writes.
+When disabled, the reservation service is not called, no key documents are
+created, and the previous receipt write shape and duplicate path are retained.
+
+Exact `clientReadoutId` replay validation still runs before logical
+reservation. Digest/rawHex checks, receipt history, and existing logical
+duplicate lookups remain in place. The logical key therefore handles
+concurrent requests that both pass the pre-existing duplicate lookup; it does
+not replace exact replay validation or historical receipts.
+
+Reservation outcomes are handled explicitly:
+
+- `RESERVED`: continue the outer transaction.
+- `ALREADY_EXISTS`: validate and return the referenced receipt as a
+  duplicate/replay.
+- `CONFLICT`: return a conflict without creating result or competitor data.
+- `RETRYABLE_ERROR`: return a retryable service error.
+
+Because reservation and receipt/result writes share one transaction, aborts
+leave no orphan key. Legacy receipts without keys remain readable and are
+checked by the existing logical duplicate query; no historical backfill is
+performed.
+
+### Verification
+
+Latest validation after Phase 5C integration:
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite configuration and chunk-size
+  warnings remain.
+- `npm run test:emulator` — passed: **371 tests across 65 files, 0 failed,
+  0 skipped**; Firestore rules suites **4 passed, 0 failed**.
+- Emulator coverage includes disabled-mode no-key behavior, enabled
+  concurrent ingestion/autocreate, retries, transaction rollback, conflict
+  handling, and actor-scoped unowned receipts.
+
+### Remaining blockers before activation
+
+- Validate the rollout and retry/error monitoring against the production
+  Firestore deployment. Emulator verification does not establish production
+  latency or transient-error rates.
+- Keep the feature flag unset or `false` until those checks and the rollout
+  plan are complete.
+
+## Phase 5D reassignment alias integration
+
+The authoritative `reassignReadoutResult` workflow now calls the transaction-
+aware `reassignLogicalReadoutKeyAliasInTransaction` helper from its existing
+Firestore transaction. The old and new keys, receipt owner update, competitor
+result changes, public projections, and correction audit therefore commit or
+roll back together.
+
+### Behavior
+
+- With `ENABLE_ATOMIC_LOGICAL_READOUT_KEYS` disabled, reassignment retains its
+  prior transaction behavior and does not read or mutate logical-key documents.
+- With the flag enabled, the transaction computes the old key from the receipt's
+  resolved current owner and the new key from the target owner. It atomically
+  creates the new alias and deletes the old alias before updating
+  `currentCompetitorId`.
+- A missing old alias is treated as a legacy receipt and reassignment proceeds
+  without creating a key.
+- An occupied target alias is a conflict. The transaction aborts, preserving
+  the old alias, receipt owner, competitor results, public results, and audit
+  history.
+- Reassigning to the current owner remains a 400 error. Retrying the same
+  `operationId` returns `REPLAYED` and does not move the alias again.
+- Original `competitorId`, `rawPayloadDigest`, `rawHex`, and all other receipt
+  audit fields remain unchanged.
+
+### Verification
+
+The reassignment emulator tests cover successful alias movement, concurrent
+same-operation retries, simultaneous requests with distinct operation IDs,
+target-key conflict and rollback, missing aliases on legacy receipts,
+same-owner behavior, retry idempotency, and the disabled flag. The existing
+alias-service tests continue to cover the standalone transaction wrapper.
+
+Final validation:
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite configuration and chunk-size
+  warnings remain.
+- `npm run test:emulator` — passed: **377 tests across 65 files, 0 failed,
+  0 skipped**; Firestore rules suites **4 passed, 0 failed**.
+
+### Remaining blockers before activation
+
+- Validate production Firestore transaction retry/error rates and define
+  operational monitoring before setting the flag to `true`.
+
+## UNKNOWN receipts and Direct Entry promotion phase 5F
+
+### UNKNOWN receipt creation
+
+The client `submitReadoutToFirestore()` path no longer writes an UNKNOWN
+receipt directly. It calls the authenticated trusted endpoint
+`POST /api/firestore/competitions/:competitionId/readouts/:receiptId/unknown`,
+which validates the caller and writes through `ingestUnknownReadout()`.
+
+- With `ENABLE_ATOMIC_LOGICAL_READOUT_KEYS=false`, the server writes the
+  existing UNKNOWN receipt shape and does not create a key.
+- With the flag enabled, the server resolves the actor-scoped logical key and
+  creates the key and UNKNOWN receipt in one transaction. Equivalent USB and
+  Reader BT payloads with different rawHex values resolve to one receipt.
+- Same-ID replays still validate logical payload and raw payload identity.
+- Unowned receipts remain scoped to the receipt's authenticated `ownerUid`.
+- RunnerDb autocreate remains a trusted server path and reserves keys when
+  enabled.
+
+### Direct Entry promotion
+
+When enabled, `createCompetitorWithAssignment()` calls
+`reassignLogicalReadoutKeyAliasInTransaction()` inside the promotion
+transaction. The transaction moves an actor-scoped UNKNOWN alias to the new
+competitor alias while promoting the receipt and creating the competitor,
+assignment, and result. The original receipt ID, `rawHex`, digest, and other
+audit payload fields are retained.
+
+- A missing old alias is treated as `LEGACY_NO_KEY`; the receipt is promoted
+  without inventing a key or owner.
+- An occupied target alias returns a conflict and rolls back promotion writes.
+- A retry of the same successful Direct Entry request is validated against the
+  existing receipt, competitor, and assignment and returns without duplicating
+  counters or records.
+- With the flag disabled, promotion does not read or write logical key
+  documents and retains the legacy behavior.
+
+### Remaining bypass and rollout blockers
+
+- At Phase 5F completion, existing Firestore rules still allowed authorized
+  clients to create `readoutReceipts` with status `UNKNOWN`. Phase 5G below
+  fences that direct-client bypass.
+- Historical/keyless UNKNOWN receipts remain compatible but are not
+  backfilled. Promotion of a keyless receipt deliberately does not create an
+  alias.
+- Production monitoring, timeout/error rates, and the staging rollout remain
+  unverified. Keep the feature flag disabled until the direct-client rules
+  bypass is addressed and operational checks are completed.
+
+### Verification
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite configuration and large-chunk
+  warnings remain.
+- `npm run test:emulator` — passed: **382 tests passed, 0 failed, 0 skipped**
+  across 65 test files; Firestore rules suites **4/4 passed**.
+- Added emulator coverage for concurrent transport-equivalent UNKNOWN
+  readouts, actor-scoped isolation, changed-payload exact replay conflict,
+  flag-disabled writes, alias movement, concurrent/retried promotion,
+  occupied-target rollback, and enabled legacy keyless promotion.
+
+## Direct UNKNOWN receipt write fence phase 5G
+
+### Client/server write-path audit
+
+| Path | Classification | Behavior |
+| --- | --- | --- |
+| `submitReadoutToFirestore()` through the offline queue | Trusted server write | The browser queues readouts locally when offline and calls the authenticated server endpoint when delivering; it does not write `readoutReceipts` directly. |
+| `ingestUnknownReadout()` | Trusted server write | Creates UNKNOWN receipts, with key reservation when the flag is enabled. |
+| RunnerDb `readoutAutocreate` | Trusted server write | Creates UNKNOWN or PROCESSED receipts through an Admin SDK transaction. |
+| Known-competitor `ingestReadout` | Trusted server write | Creates PROCESSED receipts and updates results transactionally. |
+| Direct Entry promotion | Trusted server write | Updates the existing UNKNOWN receipt to PROCESSED in the competitor-creation transaction. |
+| Readout reassignment | Trusted server write | Updates `currentCompetitorId` alongside result and alias changes in the reassignment transaction. |
+| Readout deletion workflow | Trusted server write | Deletes eligible result/competitor records through the server; it retains the readout receipt for audit. |
+| Browser-side receipt queries | Legitimate client read | Used for deletion-impact checks and existing read/history permissions; no receipt mutation occurs in these paths. |
+| Direct client PROCESSED receipt creation | Legacy/unused capability | Rules retain the pre-existing PROCESSED create permission for compatibility. No active UI/offline-queue write path was found. |
+| Direct client UNKNOWN receipt creation | Legacy bypass removed | Firestore rules now deny it for every client, including authenticated readout officials and admins. |
+| Direct client receipt update/delete | Unused and denied | Rules continue to deny both operations; trusted backend transactions bypass client rules. |
+
+### Rule change and compatibility
+
+The receipt create rule now additionally requires
+`incoming().status == 'PROCESSED'`. The rest of the create validation and role
+checks remain unchanged. Consequently:
+
+- Authorized and unauthorized client attempts to create UNKNOWN receipts are
+  denied.
+- Existing receipt reads and PROCESSED client create behavior are unchanged.
+- Direct client receipt updates and deletes remain denied.
+- Trusted Admin SDK ingestion, promotion, reassignment, and result processing
+  continue to operate outside client security rules.
+
+The offline queue still stores readouts locally and retries the trusted
+`submitReadoutToFirestore()` delivery path; it does not depend on direct client
+UNKNOWN creation.
+
+### Verification
+
+- Rules tests cover authorized and unauthorized UNKNOWN create denial, an
+  Admin SDK-style trusted backend UNKNOWN write, authorized UNKNOWN receipt
+  reads, unchanged protected-read behavior, denied client receipt updates, and
+  unchanged PROCESSED client create behavior.
+- The server ingestion emulator tests exercise trusted Admin SDK UNKNOWN
+  creation through both flag states.
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite configuration and large-chunk
+  warnings remain.
+- `npm run test:emulator` — passed: **382 tests, 0 failed, 0 skipped** across
+  65 test files; Firestore rules suites **4/4 passed**.
+
+### Remaining blockers before staging activation
+
+- Direct client UNKNOWN creation is denied at this phase. The subsequent
+  Phase 5G.1 section removes the remaining direct PROCESSED creation grant.
+- Legacy/keyless receipts and production transaction monitoring remain the
+  rollout concerns documented in Phase 5F. Keep the feature flag disabled
+  until the existing staging readiness checks are completed.
+
+## Complete receipt creation fence phase 5G.1
+
+### Write-path re-audit
+
+No active browser workflow requires direct Firestore receipt creation:
+
+- The offline readout queue persists pending readouts locally and delivers
+  them through `submitReadoutToFirestore()` to the trusted server endpoint.
+- The Readout Dashboard and hardware/Start Corral workflows use that queue;
+  no direct receipt create was found.
+- Direct Entry submits to the trusted server workflow, which promotes the
+  existing UNKNOWN receipt in the same transaction as competitor creation.
+- Browser receipt references found in `src/firebase.ts` are reads for
+  deletion-impact checks, not mutations.
+
+Authoritative receipt writes remain server-side:
+
+- Known-competitor ingestion and UNKNOWN ingestion use the trusted readout
+  ingestion service.
+- RunnerDb autocreate creates UNKNOWN or PROCESSED receipts through an
+  Admin SDK transaction.
+- Direct Entry promotion updates an existing receipt server-side.
+- Reassignment updates the receipt owner server-side with the result and key
+  alias changes.
+- The readout deletion workflow operates server-side and retains the receipt
+  for audit history.
+
+Therefore the legacy direct-client PROCESSED create grant is also unused and
+has been removed. Receipt reads remain authorized as before; client updates
+and deletes remain denied.
+
+### Rule and test changes
+
+The `readoutReceipts` rule now uses `allow create: if false`. This denies
+direct client creates for both UNKNOWN and PROCESSED receipts, regardless of
+client role. The obsolete client-side receipt schema validator was removed.
+Trusted Admin SDK writes bypass client security rules and continue using the
+existing server ingestion transactions.
+
+Emulator rules tests now verify:
+
+- Authorized PROCESSED and UNKNOWN client creates are denied.
+- Unauthorized client receipt creation is denied.
+- A trusted backend context can create UNKNOWN receipts, and authorized
+  receipt reads still succeed while protected reads remain denied.
+- Client updates and deletes remain denied.
+- Server Admin SDK tests still create known-competitor receipts, UNKNOWN
+  receipts, and RunnerDb autocreate receipts; Direct Entry promotion and
+  reassignment integration tests remain passing.
+- Normal ingestion and autocreate with
+  `ENABLE_ATOMIC_LOGICAL_READOUT_KEYS=false` continue to create receipts and
+  process results without logical key documents.
+
+### Phase 5G.1 validation
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite configuration and large-chunk
+  warnings remain.
+- `npm run test:emulator` — passed: **382 tests, 0 failed, 0 skipped** across
+  65 test files; Firestore rules suites **4/4 passed**.
+
+### Remaining blockers before staging activation
+
+- All direct client receipt creation is denied; no active browser or offline
+  workflow depends on it.
+- The atomic logical-key flag remains disabled by default. Legacy/keyless
+  receipt compatibility, production transaction monitoring, and staging
+  rollout checks remain before activation.
+
+## Historical receipt consistency inventory phase 5H
+
+### Utility
+
+Added a read-only Firestore inventory service in
+`src/server/readoutConsistencyInventory.ts` and CLI entry point in
+`scripts/readoutConsistencyInventory.ts`. It reads, but never writes:
+
+- `competitions/{competitionId}/readoutReceipts`
+- `competitions/{competitionId}/logicalReadoutKeys`
+- `competitions/{competitionId}/competitors`
+- `competitions/{competitionId}/readoutCorrections`
+
+The inventory can inspect one competition or all competitions:
+
+```powershell
+$env:FIREBASE_PROJECT_ID = 'your-staging-project'
+$env:GOOGLE_APPLICATION_CREDENTIALS = 'C:\path\to\read-only-service-account.json'
+npm run inventory:readouts -- --competition evt_staging
+npm run inventory:readouts -- --all
+```
+
+`FIREBASE_PROJECT_ID` is required; the CLI does not infer a project. Use
+read-only staging credentials. The all-competition mode enumerates competition
+documents and reads each competition's receipt, key, competitor, and
+reassignment collections. The report marks its consistency as
+`BEST_EFFORT_NON_TRANSACTIONAL_READ`; run it during a quiet period and rerun
+before activation because the collections are not read from one transaction.
+
+### Findings and severity
+
+- **INFO** — current ownership was recovered from applied reassignment history.
+- **WARNING** — a non-reassigned receipt has no logical key, consistent with a
+  receipt created before key reservation was activated.
+- **BLOCKER** — logical duplicates, missing reassignment aliases, missing
+  receipt references, invalid/mismatched key hashes or ownership, stale
+  `currentCompetitorId`, conflicting reassignment history, invalid actor scope,
+  or a receipt whose logical fingerprint cannot be verified.
+
+`duplicateCount` counts duplicate logical-identity groups;
+`orphanCount` counts distinct invalid/dangling key and orphan
+reassignment-history documents.
+`ownershipInconsistencies` counts findings related to ownership or alias
+consistency. Each competition report includes counts, a `blockerCount`, the
+full `blockers` list, and all `findings`. The top-level `totals` aggregates
+these counts.
+
+### Example report (synthetic)
+
+```json
+{
+  "generatedAtIso": "2026-12-12T18:00:00.000Z",
+  "scope": "competition",
+  "consistency": "BEST_EFFORT_NON_TRANSACTIONAL_READ",
+  "competitionCount": 1,
+  "totals": {
+    "receiptCount": 2,
+    "keyCount": 1,
+    "duplicateCount": 1,
+    "orphanCount": 0,
+    "ownershipInconsistencies": 0,
+    "blockerCount": 1
+  },
+  "competitions": [
+    {
+      "competitionId": "evt_example",
+      "receiptCount": 2,
+      "keyCount": 1,
+      "duplicateCount": 1,
+      "orphanCount": 0,
+      "ownershipInconsistencies": 0,
+      "blockerCount": 1,
+      "blockers": [
+        {
+          "severity": "BLOCKER",
+          "code": "DUPLICATE_LOGICAL_READOUT",
+          "message": "Multiple receipts have the same canonical logical readout identity.",
+          "relatedIds": ["ro_one", "ro_two"]
+        }
+      ],
+      "findings": [
+        {
+          "severity": "BLOCKER",
+          "code": "DUPLICATE_LOGICAL_READOUT",
+          "message": "Multiple receipts have the same canonical logical readout identity.",
+          "relatedIds": ["ro_one", "ro_two"]
+        },
+        {
+          "severity": "WARNING",
+          "code": "RECEIPT_WITHOUT_LOGICAL_KEY",
+          "message": "Receipt has no logical key; this may be a pre-activation receipt.",
+          "receiptId": "ro_two"
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Synthetic tests and remaining blockers
+
+Added synthetic-history tests for duplicate logical receipts, legacy receipts
+without keys, orphan keys, key fingerprint mismatch, stale reassigned owners,
+missing reassignment aliases, invalid unowned actor IDs, consistent reassigned
+aliases, and one/all competition scopes.
+
+No staging or production Firestore data was read for this implementation.
+Before activation, run the utility against staging with read-only credentials,
+review and resolve all BLOCKER findings, and retain the generated report. The
+feature flag remains disabled until that inventory and the existing staging
+monitoring checks are complete.
+
+Validation:
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite configuration and large-chunk
+  warnings remain.
+- `npm test` — passed: **322 passed, 63 skipped**. The skips are emulator-only
+  tests not run by the non-emulator `npm test` command.
+- `npm run inventory:readouts -- --help` — passed without connecting to
+  Firestore.
+
+## Phase 5H.1 configured-project follow-up
+
+The configured project is `ai-studio-applet-webapp-72c01`. Its configured
+Firestore database is
+`ai-studio-kopiaavoksekreta-4d24d0cc-1fd7-4b98-ba1a-8c6f95c187df`. These
+values come from the repository Firebase configuration. The inventory CLI
+requires `FIREBASE_PROJECT_ID` and `FIRESTORE_DATABASE_ID` to be set explicitly
+to these values; it does not read `.firebaserc` or the database name in
+`firebase.json` automatically.
+
+### Execution result
+
+The inventory utility was verified again: its Firestore operations are limited
+to document/collection `.get()` calls. Analysis and aggregation use in-memory
+data structures; they do not write to Firestore.
+
+The inventory could not be run because no Admin SDK credential is configured:
+`GOOGLE_APPLICATION_CREDENTIALS` and `FIREBASE_SERVICE_ACCOUNT` are unset, no
+Application Default Credentials file was present in the standard local
+locations, and no emulator endpoint is configured. The Firebase CLI is
+installed, but its CLI login is not an Admin SDK credential used by this
+utility. No Firestore request was made. Without credentials, no competition
+could be listed and no suitable existing test competition could be identified.
+No test data was created.
+
+```json
+{
+  "status": "NOT_RUN",
+  "projectId": "ai-studio-applet-webapp-72c01",
+  "databaseId": "ai-studio-kopiaavoksekreta-4d24d0cc-1fd7-4b98-ba1a-8c6f95c187df",
+  "competitionId": null,
+  "receiptCount": null,
+  "logicalKeyCount": null,
+  "duplicateLogicalReadouts": null,
+  "orphanKeys": null,
+  "missingKeys": null,
+  "ownershipInconsistencies": null,
+  "reassignmentInconsistencies": null,
+  "dataBlockers": null,
+  "operationalBlockers": [
+    "Admin SDK credentials are unavailable",
+    "No existing test competition could be identified without querying Firestore"
+  ]
+}
+```
+
+Null counts mean no data was inspected; they are not zero counts. Therefore,
+legacy keyless receipts remain unclassified. The inventory treats a
+non-reassigned receipt without a logical key as an expected legacy `WARNING`,
+while malformed aliases, duplicate logical identities, and ownership/history
+inconsistencies are `BLOCKER` findings; none can be assessed until the
+inventory runs.
+
+### Activation readiness
+
+**Not ready for controlled activation.** The next step is to provide
+Application Default Credentials or a read-only service account for the
+configured project, then identify a suitable existing test competition and
+run the single-competition inventory. Review and resolve any `BLOCKER`
+findings before considering activation. Firestore data was not modified and
+atomic uniqueness remains disabled.
+
+Validation for this continuation:
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite native-config and large-chunk
+  warnings remain.
+
+## Prior 5H.1 staging-only assessment
+
+### Safety review
+
+The CLI requires `FIREBASE_PROJECT_ID` and an explicit `--competition <id>`
+or `--all` scope. It initializes the Admin SDK and the inventory code only
+reads documents: the selected competition document (or competition
+collection), then `readoutReceipts`, `logicalReadoutKeys`, `competitors`, and
+`readoutCorrections`. No Firestore write, batch, or transaction operation is
+used.
+
+The CLI does not independently verify that a project is staging or that its
+credentials are read-only; the operator must verify both before invoking it.
+The repository's Firebase default is not identified as staging and was not
+used. This environment had no explicit staging project, competition ID,
+service-account credential, emulator host, or local dotenv configuration.
+No credentials or suitable target could therefore be confirmed.
+
+### Inventory report
+
+```json
+{
+  "status": "NOT_RUN",
+  "scope": null,
+  "competitionId": null,
+  "receiptCount": null,
+  "logicalKeyCount": null,
+  "duplicateLogicalReadouts": null,
+  "orphanKeys": null,
+  "missingKeys": null,
+  "ownershipInconsistencies": null,
+  "reassignmentInconsistencies": null,
+  "findings": [
+    {
+      "severity": "BLOCKER",
+      "code": "STAGING_TARGET_AND_READ_ONLY_CREDENTIALS_UNAVAILABLE",
+      "message": "No explicitly identified staging project, competition, and verified read-only credentials were available."
+    }
+  ]
+}
+```
+
+These `null` values mean no real competition data was read; they are not
+zero-count findings. Accordingly, no legacy receipts or data inconsistencies
+were classified, and staging readiness is **NOT ASSESSED**. No Firestore data
+was read or modified, no keys were backfilled, and atomic uniqueness remains
+disabled.
+
+### Readiness and next step
+
+Staging activation remains blocked until an operator supplies and independently
+verifies a non-production Firebase project ID, a competition ID in that
+project, and read-only credentials. Then run the single-competition inventory,
+review and resolve all `BLOCKER` findings, and retain the actual report.
+
+Validation for this execution:
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite native-config and large-chunk
+  warnings remain.

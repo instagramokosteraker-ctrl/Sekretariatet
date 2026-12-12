@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   reassignLogicalReadoutKeyAlias,
+  reserveLogicalReadoutKeyInTransaction,
   reserveLogicalReadoutKeyAndReceipt,
 } from './logicalReadoutKeyReservation';
 import {
@@ -243,6 +244,39 @@ emulatorDescribe('logical readout key reservation', () => {
       expect(outcome.status).toBe('CONFLICT');
       expect(
         (await competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(0);
+    } finally {
+      await firestore.recursiveDelete(competitionRef);
+    }
+  });
+
+  it('rolls back the key and receipt together when the outer transaction aborts', async () => {
+    const competitionId = `evt_${randomUUID().replace(/-/g, '')}`;
+    const competitionRef = await seedCompetition(competitionId);
+    const input = makeInput(competitionId, `ro_${randomUUID().replace(/-/g, '')}`);
+    try {
+      await expect(
+        firestore.runTransaction(async (transaction) => {
+          const outcome = await reserveLogicalReadoutKeyInTransaction(
+            firestore,
+            transaction,
+            {
+              competitionId,
+              clientReadoutId: input.receiptData.clientReadoutId as string,
+              keyInput: input.keyInput,
+              receiptData: input.receiptData,
+            }
+          );
+          expect(outcome.status).toBe('RESERVED');
+          throw new Error('Abort the parent ingestion transaction.');
+        })
+      ).rejects.toThrow('Abort the parent ingestion transaction.');
+
+      expect(
+        (await competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(0);
+      expect(
+        (await competitionRef.collection('readoutReceipts').get()).size
       ).toBe(0);
     } finally {
       await firestore.recursiveDelete(competitionRef);

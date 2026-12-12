@@ -28,6 +28,9 @@ import {
   type ReassignmentReadoutData,
 } from '../utils/readoutReassignment';
 import { mapFirestoreCompetitor } from '../utils/firestoreLiveResults';
+import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
+import { isAtomicLogicalReadoutKeysEnabled } from './logicalReadoutKeyFeatureFlag';
+import { reassignLogicalReadoutKeyAliasInTransaction } from './logicalReadoutKeyReservation';
 
 export interface ReadoutReassignmentActor {
   uid: string;
@@ -776,6 +779,64 @@ export async function reassignReadoutResult(
       originalCompetitorId,
       correctedCompetitorId: targetCompetitorId,
     };
+    if (isAtomicLogicalReadoutKeysEnabled()) {
+      const siNumber = Number(receipt.siNumber);
+      const cardSeries = receipt.cardSeries;
+      if (
+        Number.isInteger(siNumber) &&
+        siNumber >= 1 &&
+        siNumber <= 99999999 &&
+        typeof cardSeries === 'string' &&
+        cardSeries.length >= 1 &&
+        cardSeries.length <= 24
+      ) {
+        const oldKeyInput: LogicalReadoutKeyInput = {
+          competitionId,
+          competitorId: originalCompetitorId,
+          currentCompetitorId,
+          siNumber,
+          cardSeries,
+          checkTimeSec: decodeSeconds(receipt.checkTimeSec),
+          startTimeSec: decodeSeconds(receipt.startTimeSec),
+          finishTimeSec,
+          punchCodes: punchCodes.map(Number),
+          punchTimes: punchTimes.map(Number),
+        };
+        const newKeyInput: LogicalReadoutKeyInput = {
+          ...oldKeyInput,
+          currentCompetitorId: targetCompetitorId,
+        };
+        const aliasOutcome = await reassignLogicalReadoutKeyAliasInTransaction(
+          firestore,
+          transaction,
+          {
+            competitionId,
+            clientReadoutId: readoutId,
+            oldKeyInput,
+            newKeyInput,
+            oldCurrentCompetitorId: currentCompetitorId,
+            newCurrentCompetitorId: targetCompetitorId,
+          }
+        );
+        if (
+          aliasOutcome.status === 'CONFLICT' ||
+          aliasOutcome.status === 'ALREADY_EXISTS'
+        ) {
+          throw new ReadoutReassignmentError(
+            409,
+            aliasOutcome.status === 'CONFLICT'
+              ? aliasOutcome.message
+              : 'The target logical readout key is already occupied.'
+          );
+        }
+        if (aliasOutcome.status === 'RETRYABLE_ERROR') {
+          throw new ReadoutReassignmentError(
+            503,
+            'The readout reassignment could not be completed. Retry the operation.'
+          );
+        }
+      }
+    }
     transaction.update(sourceRef, {
       status: sourceResultData.status,
       checkTimeSec: sourceResultData.checkTimeSec,

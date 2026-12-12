@@ -53,6 +53,18 @@ async function assertPermissionDeniedWithoutExpressionLimit(
   throw new Error(`${label} unexpectedly succeeded.`);
 }
 
+async function assertSucceedsWithLabel(
+  operation: Promise<unknown>,
+  label: string
+): Promise<void> {
+  try {
+    await assertSucceeds(operation);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${label} failed: ${message}`);
+  }
+}
+
 export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   const testEnv: RulesTestEnvironment = await initializeTestEnvironment({
@@ -1141,13 +1153,23 @@ export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
         .doc('competitions/evt_live/competitors/cmp_valid')
         .update({ status: 'DNS', updatedAt: serverTimestamp() })
     );
+    await assertPermissionDeniedWithoutExpressionLimit(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_live/competitors/cmp_valid')
+        .update({
+          fullName: 'Unauthorized Readout Edit',
+          updatedAt: serverTimestamp(),
+        }),
+      'READOUT full-name update'
+    );
     await assertFails(
       readoutCtx
         .firestore()
         .doc('competitions/evt_live/competitors/cmp_valid')
         .update({ siNumber: 8500199, updatedAt: serverTimestamp() })
     );
-    await assertSucceeds(
+    await assertSucceedsWithLabel(
       readoutCtx
         .firestore()
         .doc('competitions/evt_live/competitors/cmp_valid')
@@ -1161,7 +1183,42 @@ export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
           punchCodes: [31],
           punchTimes: [36500],
           updatedAt: serverTimestamp(),
-        })
+        }),
+      'Valid READOUT result update'
+    );
+    await assertPermissionDeniedWithoutExpressionLimit(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_live/competitors/cmp_valid')
+        .update({
+          status: 'NOT_A_RESULT',
+          readoutAtIso: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        }),
+      'Malformed READOUT status'
+    );
+    await assertPermissionDeniedWithoutExpressionLimit(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_live/competitors/cmp_valid')
+        .update({
+          finishTimeSec: 86401,
+          readoutAtIso: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        }),
+      'Out-of-range READOUT finish time'
+    );
+    await assertPermissionDeniedWithoutExpressionLimit(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_live/competitors/cmp_valid')
+        .update({
+          punchCodes: [31, 32],
+          punchTimes: [36500],
+          readoutAtIso: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        }),
+      'Mismatched READOUT punch arrays'
     );
 
     // 12. Mismatched Punch Arrays -> DENIED
@@ -1305,7 +1362,7 @@ export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
     await assertFails(attackerCtx.firestore().doc('runnerDb/8500111').delete());
     await assertSucceeds(raceAdminCtx.firestore().doc('runnerDb/8500111').delete());
 
-    // Readout receipts are write-once and restricted to the verified competition admin
+    // Receipt creation is reserved for trusted server code, regardless of status.
     const receipt = {
       receiptId: 'ro_test_1',
       competitionId: 'evt_live',
@@ -1324,11 +1381,35 @@ export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
       competitorId: 'cmp_1',
       createdAt: serverTimestamp(),
     };
-    await assertSucceeds(
+    await assertFails(
       raceAdminCtx
         .firestore()
         .doc('competitions/evt_live/readoutReceipts/ro_test_1')
         .set(receipt)
+    );
+    const authorizedUnknownReceipt = {
+      ...receipt,
+      receiptId: 'ro_unknown_authorized',
+      clientReadoutId: 'ro_unknown_authorized',
+      status: 'UNKNOWN',
+      competitorId: '',
+    };
+    await assertFails(
+      raceAdminCtx
+        .firestore()
+        .doc('competitions/evt_live/readoutReceipts/ro_unknown_authorized')
+        .set(authorizedUnknownReceipt)
+    );
+    await assertFails(
+        attackerCtx
+          .firestore()
+          .doc('competitions/evt_live/readoutReceipts/ro_unknown_attacker')
+          .set({
+            ...authorizedUnknownReceipt,
+            receiptId: 'ro_unknown_attacker',
+            clientReadoutId: 'ro_unknown_attacker',
+            ownerUid: 'attacker_uid',
+          })
     );
     await assertFails(
       attackerCtx
@@ -1605,7 +1686,10 @@ export async function runFirestoreRulesDirtyDozenSuite(): Promise<void> {
       doc(raceAdminCtx.firestore(), 'competitions/evt_live/siCardAssignments/8500112'),
       newAssignment
     );
-    await assertSucceeds(reassignmentBatch.commit());
+    await assertSucceedsWithLabel(
+      reassignmentBatch.commit(),
+      'Paired SI reassignment'
+    );
 
     // An ACTIVE assignment owned by another competitor cannot be reused.
     await assertFails(
@@ -2094,6 +2178,26 @@ export async function runLogicalReadoutKeyRulesSuite(): Promise<void> {
         currentCompetitorId: 'cmp_key_rules',
         createdAt: serverTimestamp(),
       });
+      await db
+        .doc('competitions/evt_key_rules/readoutReceipts/ro_unknown_admin')
+        .set({
+          receiptId: 'ro_unknown_admin',
+          competitionId: 'evt_key_rules',
+          ownerUid: 'key_readout',
+          clientReadoutId: 'ro_unknown_admin',
+          siNumber: 9150186,
+          cardSeries: 'SI-Card 11',
+          stationCode: 1,
+          checkTimeSec: -1,
+          startTimeSec: 36000,
+          finishTimeSec: 40000,
+          punchCodes: [31],
+          punchTimes: [37000],
+          rawHex: '010203',
+          status: 'UNKNOWN',
+          competitorId: '',
+          createdAt: serverTimestamp(),
+        });
     });
 
     const ordinaryCtx = testEnv.authenticatedContext('ordinary_user', {
@@ -2129,6 +2233,47 @@ export async function runLogicalReadoutKeyRulesSuite(): Promise<void> {
         .firestore()
         .doc('competitions/evt_key_rules/readoutReceipts/ro_key_rules')
         .get()
+    );
+    await assertSucceeds(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_key_rules/readoutReceipts/ro_unknown_admin')
+        .get()
+    );
+    await assertFails(
+      ordinaryCtx
+        .firestore()
+        .doc('competitions/evt_key_rules/readoutReceipts/ro_unknown_admin')
+        .get()
+    );
+    await assertFails(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_key_rules/readoutReceipts/ro_unknown_client')
+        .set({
+          receiptId: 'ro_unknown_client',
+          competitionId: 'evt_key_rules',
+          ownerUid: 'key_readout',
+          clientReadoutId: 'ro_unknown_client',
+          siNumber: 9150186,
+          cardSeries: 'SI-Card 11',
+          stationCode: 1,
+          checkTimeSec: -1,
+          startTimeSec: 36000,
+          finishTimeSec: 40000,
+          punchCodes: [31],
+          punchTimes: [37000],
+          rawHex: '010203',
+          status: 'UNKNOWN',
+          competitorId: '',
+          createdAt: serverTimestamp(),
+        })
+    );
+    await assertFails(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_key_rules/readoutReceipts/ro_unknown_admin')
+        .update({ status: 'PROCESSED' })
     );
 
     await testEnv.withSecurityRulesDisabled(async (ctx) => {

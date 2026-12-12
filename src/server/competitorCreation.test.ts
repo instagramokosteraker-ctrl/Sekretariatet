@@ -1,7 +1,20 @@
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import {
+  createLogicalReadoutKeyHash,
+  LOGICAL_READOUT_KEY_SCHEMA_VERSION,
+  type LogicalReadoutKeyInput,
+} from '../utils/logicalReadoutKey';
 import {
   createCompetitorWithAssignment,
   type TrustedCompetitorCreateInput,
@@ -40,6 +53,10 @@ emulatorDescribe('createCompetitorWithAssignment', () => {
     if (!host) throw new Error('FIRESTORE_EMULATOR_HOST is required for this test.');
     const [hostname, port] = host.split(':');
     firestore.settings({ host: `${hostname}:${port}`, ssl: false });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   afterAll(async () => {
@@ -123,6 +140,7 @@ emulatorDescribe('createCompetitorWithAssignment', () => {
   });
 
   it('promotes a matched unknown-card receipt atomically with direct entry', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'false');
     const suffix = randomUUID().replace(/-/g, '');
     const competitionId = `evt_${suffix}`;
     const competitorId = `cmp_${suffix}`;
@@ -198,6 +216,347 @@ emulatorDescribe('createCompetitorWithAssignment', () => {
         competitorId,
         currentCompetitorId: competitorId,
       });
+      expect(result.logicalKeyStatus).toBeUndefined();
+      expect(
+        (await competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(0);
+    } finally {
+      await firestore.recursiveDelete(competitionRef);
+      await adminRef.delete();
+    }
+  });
+
+  it('moves an actor-scoped unknown alias during enabled Direct Entry promotion and replays safely', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
+    const suffix = randomUUID().replace(/-/g, '');
+    const competitionId = `evt_${suffix}`;
+    const competitorId = `cmp_${suffix}`;
+    const readoutId = `ro_${suffix}`;
+    const ownerUid = `usr_${suffix}`;
+    const competitionRef = firestore.collection('competitions').doc(competitionId);
+    const receiptRef = competitionRef.collection('readoutReceipts').doc(readoutId);
+    const adminRef = firestore.collection('admins').doc(ownerUid);
+    const logicalInput = {
+      competitionId,
+      competitorId: '',
+      currentCompetitorId: '',
+      actorUid: ownerUid,
+      siNumber: createInput.siNumber,
+      cardSeries: createInput.cardSeries,
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      punchCodes: [31],
+      punchTimes: [37000],
+    } satisfies LogicalReadoutKeyInput;
+    const directEntry = {
+      ...createInput,
+      status: 'OK',
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      runningTimeSec: 4000,
+      punchCodes: [31],
+      punchTimes: [37000],
+    } satisfies TrustedCompetitorCreateInput;
+    const promotion = {
+      clientReadoutId: readoutId,
+      stationCode: 8,
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      punchCodes: [31],
+      punchTimes: [37000],
+      rawHex: '010203',
+    };
+
+    await adminRef.set({ uid: ownerUid, role: 'RACE_ADMIN' });
+    await competitionRef.set({
+      competitionId,
+      ownerUid,
+      status: 'LIVE',
+      competitorCount: 0,
+      finishedCount: 0,
+    });
+    await receiptRef.set({
+      receiptId: readoutId,
+      clientReadoutId: readoutId,
+      competitionId,
+      ownerUid,
+      siNumber: directEntry.siNumber,
+      cardSeries: directEntry.cardSeries,
+      stationCode: promotion.stationCode,
+      checkTimeSec: promotion.checkTimeSec,
+      startTimeSec: promotion.startTimeSec,
+      finishTimeSec: promotion.finishTimeSec,
+      punchCodes: promotion.punchCodes,
+      punchTimes: promotion.punchTimes,
+      rawHex: promotion.rawHex,
+      status: 'UNKNOWN',
+      competitorId: '',
+      currentCompetitorId: '',
+    });
+    const oldKeyHash = await createLogicalReadoutKeyHash(logicalInput);
+    const oldKeyRef = competitionRef.collection('logicalReadoutKeys').doc(oldKeyHash);
+    await oldKeyRef.set({
+      keyHash: oldKeyHash,
+      clientReadoutId: readoutId,
+      competitorId: '',
+      currentCompetitorId: '',
+      siNumber: directEntry.siNumber,
+      actorUid: ownerUid,
+      createdAt: new Date(),
+      schemaVersion: LOGICAL_READOUT_KEY_SCHEMA_VERSION,
+    });
+
+    try {
+      const create = () =>
+        createCompetitorWithAssignment(
+          firestore,
+          { uid: ownerUid },
+          competitionId,
+          competitorId,
+          directEntry,
+          null,
+          null,
+          false,
+          promotion
+        );
+      const [result, replay] = await Promise.all([create(), create()]);
+      const retry = await create();
+      const newKeyInput: LogicalReadoutKeyInput = {
+        ...logicalInput,
+        competitorId,
+        currentCompetitorId: competitorId,
+        actorUid: undefined,
+      };
+      const newKeyHash = await createLogicalReadoutKeyHash(newKeyInput);
+      const [oldKeyAfter, newKeyAfter, receiptAfter, competitionAfter] =
+        await Promise.all([
+          oldKeyRef.get(),
+          competitionRef.collection('logicalReadoutKeys').doc(newKeyHash).get(),
+          receiptRef.get(),
+          competitionRef.get(),
+        ]);
+
+      expect([result, replay].some((item) => item.logicalKeyStatus === 'MOVED'))
+        .toBe(true);
+      expect(replay.readoutReceiptId).toBe(readoutId);
+      expect(retry.readoutReceiptId).toBe(readoutId);
+      expect(oldKeyAfter.exists).toBe(false);
+      expect(newKeyAfter.data()).toMatchObject({
+        keyHash: newKeyHash,
+        clientReadoutId: readoutId,
+        competitorId,
+        currentCompetitorId: competitorId,
+        siNumber: directEntry.siNumber,
+      });
+      expect(receiptAfter.data()).toMatchObject({
+        status: 'PROCESSED',
+        competitorId,
+        currentCompetitorId: competitorId,
+        rawHex: promotion.rawHex,
+      });
+      expect(competitionAfter.data()).toMatchObject({
+        competitorCount: 1,
+        finishedCount: 1,
+      });
+      expect(
+        (await competitionRef.collection('logicalReadoutKeys').get()).size
+      ).toBe(1);
+    } finally {
+      await firestore.recursiveDelete(competitionRef);
+      await adminRef.delete();
+    }
+  });
+
+  it('promotes an enabled legacy UNKNOWN receipt without inventing a key alias', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
+    const suffix = randomUUID().replace(/-/g, '');
+    const competitionId = `evt_${suffix}`;
+    const competitorId = `cmp_${suffix}`;
+    const readoutId = `ro_${suffix}`;
+    const ownerUid = `usr_${suffix}`;
+    const competitionRef = firestore.collection('competitions').doc(competitionId);
+    const receiptRef = competitionRef.collection('readoutReceipts').doc(readoutId);
+    const adminRef = firestore.collection('admins').doc(ownerUid);
+    const directEntry = {
+      ...createInput,
+      status: 'OK',
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      runningTimeSec: 4000,
+      punchCodes: [31],
+      punchTimes: [37000],
+    } satisfies TrustedCompetitorCreateInput;
+    const promotion = {
+      clientReadoutId: readoutId,
+      stationCode: 8,
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      punchCodes: [31],
+      punchTimes: [37000],
+      rawHex: '010203',
+    };
+
+    await adminRef.set({ uid: ownerUid, role: 'RACE_ADMIN' });
+    await competitionRef.set({
+      competitionId,
+      ownerUid,
+      status: 'LIVE',
+      competitorCount: 0,
+      finishedCount: 0,
+    });
+    await receiptRef.set({
+      receiptId: readoutId,
+      clientReadoutId: readoutId,
+      competitionId,
+      ownerUid,
+      siNumber: directEntry.siNumber,
+      cardSeries: directEntry.cardSeries,
+      stationCode: promotion.stationCode,
+      checkTimeSec: promotion.checkTimeSec,
+      startTimeSec: promotion.startTimeSec,
+      finishTimeSec: promotion.finishTimeSec,
+      punchCodes: promotion.punchCodes,
+      punchTimes: promotion.punchTimes,
+      rawHex: promotion.rawHex,
+      status: 'UNKNOWN',
+      competitorId: '',
+    });
+
+    try {
+      const result = await createCompetitorWithAssignment(
+        firestore,
+        { uid: ownerUid },
+        competitionId,
+        competitorId,
+        directEntry,
+        null,
+        null,
+        false,
+        promotion
+      );
+
+      expect(result.logicalKeyStatus).toBe('LEGACY_NO_KEY');
+      expect((await receiptRef.get()).data()).toMatchObject({
+        status: 'PROCESSED',
+        competitorId,
+        currentCompetitorId: competitorId,
+      });
+      expect((await competitionRef.collection('logicalReadoutKeys').get()).size)
+        .toBe(0);
+    } finally {
+      await firestore.recursiveDelete(competitionRef);
+      await adminRef.delete();
+    }
+  });
+
+  it('does not promote a receipt when the target logical alias is occupied', async () => {
+    vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
+    const suffix = randomUUID().replace(/-/g, '');
+    const competitionId = `evt_${suffix}`;
+    const competitorId = `cmp_${suffix}`;
+    const readoutId = `ro_${suffix}`;
+    const otherReadoutId = `ro_other_${suffix}`;
+    const ownerUid = `usr_${suffix}`;
+    const competitionRef = firestore.collection('competitions').doc(competitionId);
+    const receiptRef = competitionRef.collection('readoutReceipts').doc(readoutId);
+    const adminRef = firestore.collection('admins').doc(ownerUid);
+    const directEntry = {
+      ...createInput,
+      status: 'OK',
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      runningTimeSec: 4000,
+      punchCodes: [31],
+      punchTimes: [37000],
+    } satisfies TrustedCompetitorCreateInput;
+    const promotion = {
+      clientReadoutId: readoutId,
+      stationCode: 8,
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      punchCodes: [31],
+      punchTimes: [37000],
+      rawHex: '010203',
+    };
+    const targetKeyInput: LogicalReadoutKeyInput = {
+      competitionId,
+      competitorId,
+      currentCompetitorId: competitorId,
+      siNumber: directEntry.siNumber,
+      cardSeries: directEntry.cardSeries,
+      checkTimeSec: promotion.checkTimeSec,
+      startTimeSec: promotion.startTimeSec,
+      finishTimeSec: promotion.finishTimeSec,
+      punchCodes: promotion.punchCodes,
+      punchTimes: promotion.punchTimes,
+    };
+    const targetKeyHash = await createLogicalReadoutKeyHash(targetKeyInput);
+
+    await adminRef.set({ uid: ownerUid, role: 'RACE_ADMIN' });
+    await competitionRef.set({
+      competitionId,
+      ownerUid,
+      status: 'LIVE',
+      competitorCount: 0,
+      finishedCount: 0,
+    });
+    await receiptRef.set({
+      receiptId: readoutId,
+      clientReadoutId: readoutId,
+      competitionId,
+      ownerUid,
+      siNumber: directEntry.siNumber,
+      cardSeries: directEntry.cardSeries,
+      stationCode: promotion.stationCode,
+      checkTimeSec: promotion.checkTimeSec,
+      startTimeSec: promotion.startTimeSec,
+      finishTimeSec: promotion.finishTimeSec,
+      punchCodes: promotion.punchCodes,
+      punchTimes: promotion.punchTimes,
+      rawHex: promotion.rawHex,
+      status: 'UNKNOWN',
+      competitorId: '',
+    });
+    await competitionRef.collection('logicalReadoutKeys').doc(targetKeyHash).set({
+      keyHash: targetKeyHash,
+      clientReadoutId: otherReadoutId,
+      competitorId,
+      currentCompetitorId: competitorId,
+      siNumber: directEntry.siNumber,
+      createdAt: new Date(),
+      schemaVersion: LOGICAL_READOUT_KEY_SCHEMA_VERSION,
+    });
+
+    try {
+      await expect(
+        createCompetitorWithAssignment(
+          firestore,
+          { uid: ownerUid },
+          competitionId,
+          competitorId,
+          directEntry,
+          null,
+          null,
+          false,
+          promotion
+        )
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      expect((await receiptRef.get()).data()?.status).toBe('UNKNOWN');
+      expect(
+        (await competitionRef.collection('competitors').doc(competitorId).get())
+          .exists
+      ).toBe(false);
+      expect((await competitionRef.get()).data()?.competitorCount).toBe(0);
+      expect((await competitionRef.collection('logicalReadoutKeys').get()).size)
+        .toBe(1);
     } finally {
       await firestore.recursiveDelete(competitionRef);
       await adminRef.delete();

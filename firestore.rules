@@ -1701,32 +1701,69 @@ service cloud.firestore {
       // in the same commit; unrelated readout/status fields keep their existing
       // role checks and do not run assignment uniqueness queries.
       match /competitors/{competitorId} {
-        function isAllowedReadoutUpdate(changed) {
-          return (
-            changed.hasOnly([
-              'status',
-              'checkTimeSec',
-              'startTimeSec',
-              'finishTimeSec',
-              'runningTimeSec',
-              'readoutAtIso',
-              'punchCodes',
-              'punchTimes',
-              'updatedAt'
-            ]) &&
-            changed.hasAny(['readoutAtIso']) &&
-            canCreateReadoutCompetitor()
-          ) || (
-            changed.hasOnly([
-              'rentalReturned',
-              'updatedAt'
-            ]) &&
-            changed.hasAll(['rentalReturned']) &&
-            hasOfficialRole('READOUT')
-          );
+        function isValidReadoutResult(data) {
+          return data.status is string &&
+            data.status.size() >= 2 &&
+            data.status.size() <= 15 &&
+            data.status in [
+              'REGISTERED',
+              'CHECKED',
+              'IN_FOREST',
+              'PRELIMINARY_FIN',
+              'OK',
+              'MP',
+              'DNF',
+              'DNS'
+            ] &&
+            data.checkTimeSec is int &&
+            data.checkTimeSec >= -1 &&
+            data.checkTimeSec <= 86400 &&
+            data.startTimeSec is int &&
+            data.startTimeSec >= -1 &&
+            data.startTimeSec <= 86400 &&
+            data.finishTimeSec is int &&
+            data.finishTimeSec >= -1 &&
+            data.finishTimeSec <= 86400 &&
+            data.runningTimeSec is int &&
+            data.runningTimeSec >= -1 &&
+            data.runningTimeSec <= 86400 &&
+            data.readoutAtIso is string &&
+            data.readoutAtIso.size() <= 40 &&
+            data.punchCodes is list &&
+            data.punchCodes.size() <= 192 &&
+            data.punchTimes is list &&
+            data.punchTimes.size() <= 192 &&
+            data.punchCodes.size() == data.punchTimes.size() &&
+            (
+              data.punchCodes.size() == 0 ||
+              (data.punchCodes[0] is int && data.punchTimes[0] is int)
+            );
         }
 
-        function isAllowedManualFinishUpdate(changed) {
+        function isReadoutResultChange(changed) {
+          return changed.hasOnly([
+            'status',
+            'checkTimeSec',
+            'startTimeSec',
+            'finishTimeSec',
+            'runningTimeSec',
+            'readoutAtIso',
+            'punchCodes',
+            'punchTimes',
+            'updatedAt'
+          ]) &&
+            changed.hasAny(['readoutAtIso']);
+        }
+
+        function isReadoutRentalChange(changed) {
+          return changed.hasOnly([
+            'rentalReturned',
+            'updatedAt'
+          ]) &&
+            changed.hasAll(['rentalReturned']);
+        }
+
+        function isManualFinishChange(changed) {
           return changed.hasOnly([
               'status',
               'finishTimeSec',
@@ -1734,9 +1771,25 @@ service cloud.firestore {
               'runningTimeSec',
               'updatedAt'
             ]) &&
-            changed.hasAll(['manualFinishTimeSec']) &&
-            isVerifiedUser() &&
-            hasOfficialRoleIn(['READOUT', 'FOREST']);
+            changed.hasAll(['manualFinishTimeSec']);
+        }
+
+        function isCompetitorIdentityChange(changed) {
+          return changed.hasOnly([
+            'siNumber',
+            'cardSeries',
+            'updatedAt'
+          ]) &&
+            changed.hasAny(['siNumber', 'cardSeries']);
+        }
+
+        function isValidCompetitorIdentity(data) {
+          return data.siNumber is int &&
+            data.siNumber >= 1 &&
+            data.siNumber <= 99999999 &&
+            data.cardSeries is string &&
+            data.cardSeries.size() >= 1 &&
+            data.cardSeries.size() <= 24;
         }
 
         function isAllowedCompetitorUpdate() {
@@ -1769,12 +1822,36 @@ service cloud.firestore {
               'billingFieldsUpdatedAt'
             ]) &&
             parentCompetitionExists(competitionId) &&
-            isValidCloudCompetitor(next) &&
             (
-              isAllowedReadoutUpdate(changed) ||
-              isAllowedManualFinishUpdate(changed) ||
-              current.ownerUid == request.auth.uid ||
-              isAdmin()
+              isReadoutResultChange(changed)
+                ? (
+                    isValidReadoutResult(next) &&
+                    canCreateReadoutCompetitor()
+                  )
+                : isReadoutRentalChange(changed)
+                  ? (
+                      next.rentalReturned is bool &&
+                      hasOfficialRole('READOUT')
+                    )
+                  : isCompetitorIdentityChange(changed)
+                    ? (
+                        (
+                          current.ownerUid == request.auth.uid ||
+                          isAdmin()
+                        ) &&
+                        isValidCompetitorIdentity(next)
+                      )
+                    : (
+                        (
+                          current.ownerUid == request.auth.uid ||
+                          isAdmin() ||
+                          (
+                            isManualFinishChange(changed) &&
+                            hasOfficialRoleIn(['READOUT', 'FOREST'])
+                          )
+                        ) &&
+                        isValidCloudCompetitor(next)
+                      )
             );
         }
 
@@ -2143,63 +2220,6 @@ service cloud.firestore {
       }
 
       match /readoutReceipts/{receiptId} {
-        function isValidReadoutReceipt(data) {
-          return data.keys().hasAll([
-              'receiptId',
-              'competitionId',
-              'ownerUid',
-              'clientReadoutId',
-              'siNumber',
-              'cardSeries',
-              'stationCode',
-              'checkTimeSec',
-              'startTimeSec',
-              'finishTimeSec',
-              'punchCodes',
-              'punchTimes',
-              'rawHex',
-              'status',
-              'competitorId',
-              'createdAt'
-            ]) &&
-            data.keys().hasOnly([
-              'receiptId',
-              'competitionId',
-              'ownerUid',
-              'clientReadoutId',
-              'siNumber',
-              'cardSeries',
-              'stationCode',
-              'checkTimeSec',
-              'startTimeSec',
-              'finishTimeSec',
-              'punchCodes',
-              'punchTimes',
-              'rawHex',
-              'status',
-              'competitorId',
-              'createdAt'
-            ]) &&
-            isValidId(data.receiptId) &&
-            isValidId(data.competitionId) &&
-            isValidId(data.ownerUid) &&
-            isValidId(data.clientReadoutId) &&
-            data.siNumber is int && data.siNumber >= 1 && data.siNumber <= 99999999 &&
-            data.cardSeries is string && data.cardSeries.size() >= 1 && data.cardSeries.size() <= 24 &&
-            data.stationCode is int && data.stationCode >= 1 && data.stationCode <= 999 &&
-            data.checkTimeSec is int && data.checkTimeSec >= -1 && data.checkTimeSec <= 86400 &&
-            data.startTimeSec is int && data.startTimeSec >= -1 && data.startTimeSec <= 86400 &&
-            data.finishTimeSec is int && data.finishTimeSec >= -1 && data.finishTimeSec <= 86400 &&
-            data.punchCodes is list && data.punchCodes.size() <= 192 &&
-            data.punchTimes is list && data.punchTimes.size() <= 192 &&
-            data.punchCodes.size() == data.punchTimes.size() &&
-            (data.punchCodes.size() == 0 || (data.punchCodes[0] is int && data.punchTimes[0] is int)) &&
-            data.rawHex is string && data.rawHex.size() <= 2000 &&
-            (data.status == 'UNKNOWN' || data.status == 'PROCESSED') &&
-            (data.competitorId == '' || isValidId(data.competitorId)) &&
-            data.createdAt is timestamp;
-        }
-
         allow get: if isVerifiedUser() &&
           isValidId(competitionId) &&
           isValidId(receiptId) &&
@@ -2217,23 +2237,7 @@ service cloud.firestore {
           parentCompetitionExists(competitionId) &&
           isAdmin();
 
-        allow create: if isVerifiedUser() &&
-          isValidId(competitionId) &&
-          isValidId(receiptId) &&
-          isValidReadoutReceipt(incoming()) &&
-          incoming().receiptId == receiptId &&
-          incoming().competitionId == competitionId &&
-          incoming().ownerUid == request.auth.uid &&
-          incoming().clientReadoutId == receiptId &&
-          incoming().createdAt == request.time &&
-          parentCompetitionExists(competitionId) &&
-          parentCompetitionData(competitionId).status != 'COMPLETED' &&
-          (
-            isAdmin() ||
-            hasOfficialRole('READOUT') ||
-            hasOfficialRole('FOREST') ||
-            hasOfficialRole('SPEAKER')
-          );
+        allow create: if false;
 
         allow update: if false;
 
