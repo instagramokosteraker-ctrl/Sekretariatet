@@ -104,7 +104,9 @@ function validateReservationInput(
     input.keyInput.competitionId !== input.competitionId ||
     input.receiptData.competitorId !== input.keyInput.competitorId ||
     input.receiptData.currentCompetitorId !==
-      resolveReceiptOwner(input.keyInput)
+      (resolveReceiptOwner(input.keyInput) === UNOWNED_RECEIPT_OWNER
+        ? ''
+        : resolveReceiptOwner(input.keyInput))
   ) {
     throw new Error('Receipt owner data does not match the logical readout key.');
   }

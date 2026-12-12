@@ -2022,6 +2022,7 @@ export async function runPublicProjectionRulesSuite(): Promise<void> {
         }
       )
     );
+
     await assertSucceeds(
       updateDoc(forestProjectionRef, {
         status: 'OK',
@@ -2049,6 +2050,99 @@ export async function runPublicProjectionRulesSuite(): Promise<void> {
           updatedAt: serverTimestamp(),
         })
     );
+  } finally {
+    await testEnv.cleanup();
+  }
+}
+
+export async function runLogicalReadoutKeyRulesSuite(): Promise<void> {
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  const testEnv = await initializeTestEnvironment({
+    projectId: 'demo-passersi-logical-readout-key-rules-test',
+    firestore: { rules },
+  });
+
+  try {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await db.doc('competitions/evt_key_rules').set({
+        competitionId: 'evt_key_rules',
+        ownerUid: 'key_admin',
+        status: 'LIVE',
+      });
+      await db.doc('roleAssignments/key_readout').set({
+        uid: 'key_readout',
+        role: 'READOUT',
+      });
+      await db.doc('competitions/evt_key_rules/readoutReceipts/ro_key_rules').set({
+        receiptId: 'ro_key_rules',
+        competitionId: 'evt_key_rules',
+        ownerUid: 'key_readout',
+        clientReadoutId: 'ro_key_rules',
+        siNumber: 9150186,
+        cardSeries: 'SI-Card 11',
+        stationCode: 1,
+        checkTimeSec: -1,
+        startTimeSec: 36000,
+        finishTimeSec: 40000,
+        punchCodes: [31],
+        punchTimes: [37000],
+        rawHex: '010203',
+        status: 'PROCESSED',
+        competitorId: 'cmp_key_rules',
+        currentCompetitorId: 'cmp_key_rules',
+        createdAt: serverTimestamp(),
+      });
+    });
+
+    const ordinaryCtx = testEnv.authenticatedContext('ordinary_user', {
+      email: 'ordinary@example.com',
+      email_verified: true,
+    });
+    const readoutCtx = testEnv.authenticatedContext('key_readout', {
+      email: 'readout@example.com',
+      email_verified: true,
+    });
+    const keyPath =
+      'competitions/evt_key_rules/logicalReadoutKeys/sha256_' +
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const keyRef = doc(ordinaryCtx.firestore(), keyPath);
+
+    await assertFails(
+      setDoc(keyRef, {
+        keyHash: 'sha256_' +
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        clientReadoutId: 'ro_key_rules',
+        competitorId: 'cmp_key_rules',
+        currentCompetitorId: 'cmp_key_rules',
+        siNumber: 9150186,
+        createdAt: serverTimestamp(),
+        schemaVersion: 1,
+      })
+    );
+    await assertFails(
+      ordinaryCtx.firestore().doc(keyPath).get()
+    );
+    await assertSucceeds(
+      readoutCtx
+        .firestore()
+        .doc('competitions/evt_key_rules/readoutReceipts/ro_key_rules')
+        .get()
+    );
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc(keyPath).set({
+        keyHash: 'sha256_' +
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        clientReadoutId: 'ro_key_rules',
+        competitorId: 'cmp_key_rules',
+        currentCompetitorId: 'cmp_key_rules',
+        siNumber: 9150186,
+        createdAt: serverTimestamp(),
+        schemaVersion: 1,
+      });
+    });
   } finally {
     await testEnv.cleanup();
   }

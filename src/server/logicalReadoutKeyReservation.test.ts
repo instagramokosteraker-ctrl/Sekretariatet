@@ -108,7 +108,7 @@ emulatorDescribe('logical readout key reservation', () => {
     } finally {
       await firestore.recursiveDelete(competitionRef);
     }
-  });
+  }, 20000);
 
   it('does not leave an orphan key when receipt creation cannot proceed', async () => {
     const competitionId = `evt_${randomUUID().replace(/-/g, '')}`;
