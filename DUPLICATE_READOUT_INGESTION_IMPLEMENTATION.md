@@ -1348,3 +1348,105 @@ keyless receipts are handled, since they have no aliases and are not
 retroactively covered by uniqueness; then rerun the read-only inventory and
 retain the rollback operator and smoke-test results. Do not treat this as
 production activation approval.
+
+## Phase 5K controlled atomic readout activation test plan
+
+This is a runbook only; no flag, deployment, or Firestore data was changed for
+this phase. The operator reports that commit `8f663dc` is deployed and Ready,
+that the working tree is clean, and that emulator tests and rules suites pass.
+The inventory baseline is 37 receipts, 36 legacy keyless receipts, one
+intentional discard, zero duplicates, zero ownership inconsistencies, and zero
+blockers.
+
+### Activation checklist
+
+1. Use a **Vercel Preview deployment only** for the test. The flag is
+   deployment-wide, not competition-scoped; do not enable it in Production
+   merely to make one test competition atomic.
+2. Select or provision an isolated test competition in the existing Firebase
+   project, with no real participants/results, plus fresh, controlled SI cards.
+   The previously inventoried Nattråttan competition has no test marker and
+   must not be assumed to be isolated. Capture its read-only inventory baseline.
+3. Confirm the Preview deployment runs the intended commit and uses the
+   explicitly intended Firebase project and named database. Confirm browser
+   API calls stay on that Preview deployment.
+4. In Vercel Project Settings → Environment Variables, set
+   `ENABLE_ATOMIC_LOGICAL_READOUT_KEYS=true` for **Preview only**. Verify the
+   Production value remains unset or `false`. Redeploy the intended Preview
+   commit so the new deployment receives the setting. Do not promote it to
+   Production.
+5. In Vercel Runtime Logs, select that exact Preview deployment and confirm a
+   baseline log query works before sending test readouts.
+6. Run the test matrix below one case at a time, then inspect Firestore using
+   read-only Admin access. Record receipt/key IDs, results, timestamps, and
+   matching Vercel events; do not log raw card data.
+7. Stop immediately on any unexpected competitor creation, key mismatch,
+   missing event, or non-test data change. Apply rollback and preserve logs.
+
+### Test matrix
+
+| Case | Action | Expected result and Firestore state | Expected Runtime Log |
+| --- | --- | --- | --- |
+| New SI card | Read one fresh assigned test card once through the Preview app. | One active authoritative receipt and one logical key pointing to it; no extra competitor beyond the single intended known-competitor result. | `operation=ingest_readout`, `outcome=RESERVED`. |
+| Same-transport duplicate | Read the same logical card data again through the same transport using a new readout ID. Also verify an exact retry with the original ID. | New-ID duplicate does not create another receipt/key or competitor. Exact-ID retry replays idempotently; no extra writes. | New-ID duplicate: `ALREADY_EXISTS`. Exact-ID replay exits before reservation and need not emit a reservation event. |
+| USB ↔ Reader BT duplicate | Submit equivalent logical card/punch data through the other transport, with transport-specific raw bytes and a fresh readout ID. | It resolves to the same logical identity; no second active receipt, key, or competitor. Exact raw-payload replay checks remain enforced for same-ID retries. | `ALREADY_EXISTS` for the cross-transport duplicate. |
+| Concurrent attempts | Submit the same logical readout concurrently with distinct readout IDs. | Exactly one authoritative receipt and key; no duplicate competitor. The key points to the winning receipt and no orphan key remains. | One `RESERVED`, other attempt `ALREADY_EXISTS` (or a surfaced retryable response if transaction contention exhausts retries); no silent success-shaped failure. |
+| Retry after timeout | Cause or simulate a client timeout after submission, then retry with the **same** readout ID and identical payload. Do not deliberately interrupt the Firestore transaction. | One receipt/key at most; retry returns the committed result or safely completes if the first request did not commit. A changed payload under the same ID is rejected. | If the first transaction committed, replay may produce no new reservation event; otherwise expect one `RESERVED`. |
+| Discard, then new readout | In the isolated test competition, create and intentionally discard a test readout through the supported discard workflow; then use a new readout ID for the subsequent legitimate readout. | Discarded receipt remains audit-only with no key. Exactly one active receipt and one key for the new readout; no duplicate competitor. Total receipt documents include the retained discarded audit record. | The new reservation logs `RESERVED`; discard itself is not currently a reservation event. |
+
+For each active key, verify the key document's `clientReadoutId` resolves to the
+matching receipt and that receipt/key owner and logical fingerprint agree.
+Count discarded receipts separately from active receipts. For all cases, verify
+no orphan keys and no unplanned competitor documents. Never use any of the 36
+legacy keyless readout identities as test identities; choose a fresh SI number,
+card data, and payload. The legacy receipts have no aliases and therefore do
+not block tests using distinct identities, but uniqueness does not
+retroactively cover or protect those historical readouts.
+
+### Runtime Logs checks
+
+In Vercel Runtime Logs, filter to the test Preview deployment and inspect the
+structured JSON fields `competitionId`, `clientReadoutId`, `operation`,
+`outcome`, and `timestamp`. Check for expected `RESERVED` and `ALREADY_EXISTS`
+events and investigate any `CONFLICT` or `RETRYABLE_ERROR`. For reassignment
+and promotion tests, inspect `TARGET_ALIAS_OCCUPIED`,
+`KEY_RECEIPT_INCONSISTENT`, and `LEGACY_NO_KEY` reason/outcome where applicable.
+Confirm event records contain no `rawHex`, SI numbers, credentials, or personal
+data. The nested counters are process-local snapshots, not global totals;
+aggregate event records in the log view instead.
+
+### Rollback procedure
+
+1. Stop further test readouts and keep all test traffic on the Preview URL.
+2. Change the Preview environment variable to `false` or remove it, then create
+   a new Preview deployment from the known-good commit. Confirm its deployment
+   settings before routing test traffic to it.
+3. If Production was ever changed accidentally, set its variable to `false` or
+   remove it and redeploy Production; verify every active Production deployment
+   now uses the disabled configuration before resuming normal traffic.
+4. Smoke-test known-competitor ingestion, UNKNOWN receipt handling, autocreate,
+   and reassignment with approved test data. Review Runtime Logs and run the
+   read-only inventory.
+5. Do not delete logical-key documents as part of rollback. Disabling the flag
+   prevents new reservation/alias operations but does not remove existing keys;
+   preserve test receipts and discard audit records for authorized review.
+
+### GO / NO GO criteria
+
+**GO for the limited Preview test only** when the Preview environment and
+Firebase target are verified, Production remains disabled, the isolated
+competition/cards are approved, baseline inventory has no blockers, Runtime
+Logs are observable, the rollback operator is present, and all matrix cases
+produce the expected atomic state.
+
+**NO GO** if the only available target is Production traffic, the test
+competition or fresh card identities are not isolated, any active deployment
+has an unknown/inconsistent flag value, logs cannot be inspected, or inventory
+shows blockers. A Preview-only pass is not approval for Production activation.
+
+**Recommendation: CONDITIONAL GO for a Preview-only activation test.** The
+reported clean inventory and emulator/rules results clear the code/data
+preconditions, but activation remains conditional on Vercel Preview access,
+log visibility, an isolated test competition, and verification that the
+Production flag stays off. No Production activation is recommended by this
+plan.
