@@ -2,7 +2,10 @@
 
 ## Status
 
-Arkitekturgranskning endast. Ingen implementation ingår i detta dokument.
+Den ursprungliga arkitekturgranskningen föreslog separat Reader BT-transport.
+Web Bluetooth-adaptern finns nu i `src/services/sportidentReaderBt.ts` och
+används i Direktanmälan, Startfålla och mål-/avläsningsvyn. Native iOS-app och
+CoreBluetooth ingår inte i produktplanen; iOS-användare hänvisas till Bluefy.
 
 ## Mål
 
@@ -17,7 +20,9 @@ Reader BT ska vara ett separat transportlager. Befintlig Web Serial/WebUSB-logik
 
 ## Sammanfattning
 
-Reader BT kan användas via Web Bluetooth i Chrome, Edge och Android Chrome. För iPhone/iPad krävs en native BLE-brygga, eftersom Safari och installerade iOS-PWA:er inte stödjer Web Bluetooth.
+Reader BT använder Web Bluetooth i Chrome, Edge och Android Chrome. På iPhone
+och iPad är Bluefy den avsedda Web Bluetooth-lösningen; Safari och installerade
+iOS-PWA:er saknar Web Bluetooth. Bluefy behöver verifieras mot fysisk hårdvara.
 
 Reader BT ska inte integreras i `sportidentWebSerial.ts`. En egen adapter ska:
 
@@ -257,9 +262,9 @@ O-Tid anger att protokollet utvunnits från en riktig Bluetooth-logg och har kon
 | Chrome på dator | Ja | Direkt stöd |
 | Edge på dator | Ja | Direkt stöd |
 | Android Chrome | Ja | Direkt stöd |
-| iPhone/iPad Safari | Nej | Native bridge krävs |
-| Installerad iOS-PWA | Nej | Native bridge krävs |
-| iOS native app | Ja via native BLE-plugin | Rekommenderad iOS-lösning |
+| iPhone/iPad Safari | Nej | Använd Bluefy |
+| Installerad iOS-PWA | Nej | Använd Bluefy |
+| Bluefy på iOS | Web Bluetooth (målplattform) | Verifiera med fysisk Reader BT |
 
 Web Bluetooth kräver:
 
@@ -268,50 +273,12 @@ Web Bluetooth kräver:
 - Bluetooth-tillstånd
 - Reader BT i annonseringsläge
 
-Safari på iPhone/iPad saknar native Web Bluetooth. En installerad PWA är fortfarande WebKit-baserad och kan inte använda CoreBluetooth.
-
-För iPhone/iPad behöver appen därför:
-
-- en native app eller
-- en Capacitor/native wrapper som hostar webappen
-
-En vanlig iOS-PWA kan inte få en native BLE-brygga.
-
-## Native bridge för iOS
-
-För iOS rekommenderas en native BLE-plugin som exponerar samma abstraktion som Web Bluetooth.
-
-Exempel på gemensamt gränssnitt:
-
-```ts
-interface BluetoothLike {
-  requestDevice(options): Promise<BluetoothDeviceLike>
-}
-
-interface BluetoothDeviceLike {
-  name?: string
-  gatt?: BluetoothServerLike
-}
-```
-
-Native bridge ansvarar för:
-
-- Bluetooth-tillstånd
-- Device discovery
-- GATT-connect
-- Notification-listeners
-- Write With Response
-- Disconnect/reconnect
-- Hex-konvertering
-
-Reader BT-protokolltolkningen ska vara identisk i web och native. Den ska inte veta om transporten kommer från Web Bluetooth eller native BLE.
-
-O-Tids `bluetooth-api.ts` visar ett lämpligt mönster:
-
-- Web Bluetooth används i webbläsaren
-- Native BLE används i appen
-- Båda exponeras som `BluetoothLike`
-- Reader BT-controller är gemensam
+Safari på iPhone/iPad och installerade iOS-PWA:er saknar Web Bluetooth.
+Bluefy är den avsedda iOS-miljön: den ska använda samma `navigator.bluetooth`-
+transport och Reader BT-protokoll som övriga webbläsare, utan native-brygga.
+Verifiera annonsering, GATT-anslutning, notifieringar och skrivning mot fysisk
+Reader BT i Bluefy; automatiska parser-/adaptertester bekräftar inte iOS-
+webbläsarens BLE-kompatibilitet.
 
 ## UX-design
 
@@ -326,13 +293,10 @@ I Direktanmälan, Start och Avläsning ska det finnas två tydliga val:
 
 Alternativt kan en enda transportväljare användas, men två knappar ger tydligare stöd för olika fysiska enheter.
 
-### iOS PWA
+### iOS
 
-På iOS-PWA ska BT-knappen vara synlig men inaktiverad med förklaring:
-
-```text
-Reader BT kräver Sekretariatets native-app på iPhone/iPad.
-```
+Hänvisa iOS-användare till Bluefy. Safari och installerade iOS-PWA:er saknar
+Web Bluetooth och stöds därför inte för Reader BT.
 
 ### Anslutning
 
@@ -355,7 +319,6 @@ Sätt i SERVICE/OFF-instruktionskortet och försök igen inom 20 sekunder.
 - Retry med ökande fördröjning
 - Om Reader BT inte annonserar: instruera om SERVICE/OFF
 - Efter sidladdning: användaren kan behöva välja Reader BT igen
-- Native app kan återansluta med sparat device ID
 
 ### Frånkoppling
 
@@ -389,33 +352,20 @@ Reader BT har standard Battery Service. Visa batterinivå i anslutningsmenyn:
 
 ### Nya filer
 
-- `src/services/sportidentReaderBtProtocol.ts`
-- `src/services/sportidentReaderBtWebBluetooth.ts`
-- `src/services/sportidentReaderBtNative.ts`
-- `src/services/sportidentHardware.ts`
-- Tester för:
-  - GATT-meddelanden
-  - Segmentering
-  - SI8/9/10/11/SIAC
-  - Card state
-  - Reconnect
-  - Battery status
+Den ursprungliga planen för separata protokoll- och native-adapterfiler är
+ersatt av den befintliga `src/services/sportidentReaderBt.ts`, som innehåller
+Web Bluetooth-transport och protokollhantering.
 
-### Befintliga filer
+### Befintliga integrationspunkter
 
-- [src/types/sportident.ts](./src/types/sportident.ts)
-  - `BLE_READER_BT`
-  - Reader BT-status
-  - Reader identity
-  - Eventuell pCard/ComCard-typ
-- [src/components/UsbStationBar.tsx](./src/components/UsbStationBar.tsx)
-  - Byt till gemensam `SiReaderControl`
+- [src/services/sportidentReaderBt.ts](./src/services/sportidentReaderBt.ts)
+  - Web Bluetooth-anslutning, GATT notifieringar, protokollparsning och
+    normalisering till `FullCardReadoutPayload`
 - [src/components/EntriesRegistrationView.tsx](./src/components/EntriesRegistrationView.tsx)
 - [src/components/StartCorralView.tsx](./src/components/StartCorralView.tsx)
 - [src/components/ReadoutDashboard.tsx](./src/components/ReadoutDashboard.tsx)
 - [src/App.tsx](./src/App.tsx)
-  - Koordinera USB och BT
-  - Behåll befintliga avläsningscallbacks
+  - Reader BT återanvänder samma readout-ingång och lagringsflöde som USB
 
 ### Lämnas orörda
 
@@ -449,24 +399,13 @@ Den är inte lämplig som radiostation eller förvarningsstation.
 
 ## Implementationsestimat
 
-| Område | Estimat |
-|---|---|
-| Reader BT-protokoll och segmentering | 2–3 dagar |
-| Web Bluetooth-adapter | 1–2 dagar |
-| Gemensam coordinator och statusmodell | 1–2 dagar |
-| UI för USB/BT-val och reconnect | 2–3 dagar |
-| iOS native bridge/native app | 4–7 dagar |
-| Fysisk hårdvaruverifiering och edge cases | 3–5 dagar |
-
-Rimlig total uppskattning:
-
-- Web/Android: **7–10 dagar**
-- Full iOS/native-support: **10–15 dagar**
+Web Bluetooth-adapter och UI-flöden finns. Återstående arbete för Bluefy är
+fysisk kompatibilitetsverifiering och eventuella Bluefy-specifika korrigeringar.
+Ingen native iOS-implementation planeras.
 
 ## Rekommendation
 
-Implementera Reader BT som en separat transportadapter som normaliserar till befintlig `FullCardReadoutPayload`.
-
-Behåll all nuvarande USB/Web Serial-logik orörd och introducera en gemensam hardware-koordinator först.
-
-För iPhone/iPad ska en native BLE-brygga vara en explicit del av lösningen. En vanlig Safari-PWA eller installerad iOS-PWA räcker inte.
+Fortsätt använda Reader BT som separat Web Bluetooth-transport som normaliserar
+till befintlig `FullCardReadoutPayload`. Behåll USB/Web Serial-logiken orörd.
+För iPhone/iPad hänvisas användare till Bluefy; testa den faktiska Reader BT-
+anslutningen där innan kompatibilitet utlovas.

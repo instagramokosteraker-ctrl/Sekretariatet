@@ -35,6 +35,7 @@ import type {
   SerialConnectionStatus,
   UsbStationMode,
 } from '../services/sportidentWebSerial';
+import type { ReaderBtConnectionStatus } from '../services/sportidentReaderBt';
 import {
   formatDurationMmSs,
   formatSecondsAsClock,
@@ -55,6 +56,10 @@ import { RunnerSplitCardModal } from './RunnerSplitCardModal';
 import { ReadoutControlSequence } from './ReadoutControlSequence';
 import { ReadoutTimeline } from './ReadoutTimeline';
 import { UsbStationBar, UsbStationErrorBanner } from './UsbStationBar';
+import {
+  ReaderBtErrorBanner,
+  ReaderBtStationButton,
+} from './ReaderBtStationButton';
 
 interface ReadoutDashboardProps {
   courses: Course[];
@@ -108,9 +113,13 @@ interface ReadoutDashboardProps {
   ) => Promise<string | null>;
   offlineSnap: OfflineQueueSnapshot;
   serialStatus: SerialConnectionStatus;
+  readerBtStatus: ReaderBtConnectionStatus;
   onConnectUsb: () => Promise<void>;
   onConnectWebUsb: () => Promise<void>;
   onDisconnectUsb: () => Promise<void>;
+  onConnectReaderBt: () => Promise<void>;
+  onDisconnectReaderBt: () => Promise<void>;
+  onClearReaderBtError: () => void;
   onSetUsbMode: (mode: UsbStationMode) => void;
   onTriggerStationBeep: () => Promise<void>;
   onClearUsbError: () => void;
@@ -154,9 +163,13 @@ export function ReadoutDashboard({
   onResolveUnknownCard,
   offlineSnap,
   serialStatus,
+  readerBtStatus,
   onConnectUsb,
   onConnectWebUsb,
   onDisconnectUsb,
+  onConnectReaderBt,
+  onDisconnectReaderBt,
+  onClearReaderBtError,
   onSetUsbMode,
   onTriggerStationBeep,
   onClearUsbError,
@@ -856,7 +869,7 @@ export function ReadoutDashboard({
             Avläsning och översikt
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Läser ut SI-brickor (SI5–SIAC) via ansluten SI-station och validerar banor direkt.
+            Läser ut SI-brickor via USB-SI eller SPORTident Reader BT och validerar banor direkt.
           </p>
         </div>
 
@@ -1097,8 +1110,19 @@ export function ReadoutDashboard({
             onClearError={onClearUsbError}
             onOpenHardwareSettings={onOpenHardwareSettings}
           />
+          <ReaderBtStationButton
+            status={readerBtStatus}
+            roleLabel="Målutläsning"
+            onConnect={onConnectReaderBt}
+            onDisconnect={onDisconnectReaderBt}
+          />
         </div>
       </div>
+
+      <ReaderBtErrorBanner
+        status={readerBtStatus}
+        onClearError={onClearReaderBtError}
+      />
 
       <ReadoutTimeline
         records={readoutHistory}

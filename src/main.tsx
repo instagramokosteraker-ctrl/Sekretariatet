@@ -1,13 +1,11 @@
 import { createRoot } from 'react-dom/client';
-import { appPlatform } from './platform/appPlatform';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-if (appPlatform === 'browser' && import.meta.env.PROD) {
+if (import.meta.env.PROD) {
   registerSW({ immediate: true });
 } else if (
-  appPlatform === 'browser' &&
   typeof window !== 'undefined' &&
   'serviceWorker' in navigator
 ) {

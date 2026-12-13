@@ -4735,6 +4735,7 @@ export default function App() {
                   }
                   offlineSnap={offlineSnap}
                   serialStatus={serialStatus}
+                  readerBtStatus={readerBtStatus}
                   onConnectUsb={async () => {
                     await readoutHistoryStore.initialize();
                     await sportidentSerial.connect();
@@ -4746,6 +4747,14 @@ export default function App() {
                   onDisconnectUsb={async () => {
                     await sportidentSerial.disconnect();
                   }}
+                  onConnectReaderBt={async () => {
+                    sportidentReaderBt.setReaderMode('READOUT');
+                    await sportidentReaderBt.connect();
+                  }}
+                  onDisconnectReaderBt={async () => {
+                    await sportidentReaderBt.disconnect();
+                  }}
+                  onClearReaderBtError={() => sportidentReaderBt.clearError()}
                   onSetUsbMode={(mode) => sportidentSerial.setUsbMode(mode)}
                   onTriggerStationBeep={async () => {
                     await sportidentSerial.triggerStationBeep(1);
