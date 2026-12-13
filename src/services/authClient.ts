@@ -31,8 +31,15 @@ export interface GoogleRedirectError {
 }
 
 export type GoogleRedirectResult =
-  | { status: 'none' | 'success' }
+  | { status: 'none' | 'success' | 'authenticated-user' }
   | ({ status: 'error' } & GoogleRedirectError);
+
+function logGoogleRedirectDiagnostic(
+  stage: string,
+  details: Record<string, boolean | string>
+): void {
+  console.info('[Google redirect diagnostic]', { stage, ...details });
+}
 
 function getGoogleAuthErrorCode(err: unknown): string {
   if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
@@ -94,6 +101,11 @@ function clearPendingGoogleRedirect(): void {
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
   }
+}
+
+export function hasPendingGoogleRedirect(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === 'true';
 }
 
 export function apiWebSocketUrl(path: string): string {
@@ -318,6 +330,7 @@ export async function loginWithGoogleRedirect(): Promise<
       });
     }
     window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, 'true');
+    logGoogleRedirectDiagnostic('redirect-started', { pendingMarkerStored: true });
     await signInWithRedirect(auth, googleProvider);
     return { ok: true };
   } catch (err: unknown) {
@@ -363,7 +376,13 @@ async function readGoogleRedirectResult(): Promise<GoogleRedirectResult> {
   try {
     redirectWasPending =
       window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === 'true';
+    if (redirectWasPending) {
+      logGoogleRedirectDiagnostic('return-handler-started', { pendingMarkerFound: true });
+    }
   } catch (err: unknown) {
+    logGoogleRedirectDiagnostic('pending-marker-read-failed', {
+      errorCode: getGoogleAuthErrorCode(err) || 'storage-unavailable',
+    });
     return {
       status: 'error',
       code: 'auth/web-storage-unsupported',
@@ -374,28 +393,74 @@ async function readGoogleRedirectResult(): Promise<GoogleRedirectResult> {
     };
   }
 
+  let redirectResult: Awaited<ReturnType<typeof getRedirectResult>>;
   try {
-    const result = await getRedirectResult(auth);
-    clearPendingGoogleRedirect();
-    if (result) return { status: 'success' };
-    if (redirectWasPending) {
-      return redirectError(Object.assign(new Error('Redirect result missing.'), {
-        code: 'auth/redirect-result-missing',
-      }));
-    }
-    return { status: 'none' };
+    redirectResult = await getRedirectResult(auth);
+    await auth.authStateReady();
   } catch (err: unknown) {
+    let hasFirebaseUser = Boolean(auth.currentUser);
+    try {
+      await auth.authStateReady();
+      hasFirebaseUser = Boolean(auth.currentUser);
+    } catch (authStateError: unknown) {
+      logGoogleRedirectDiagnostic('auth-state-initialization-failed', {
+        errorCode: getGoogleAuthErrorCode(authStateError) || 'unknown',
+      });
+    }
+
+    if (redirectWasPending) {
+      logGoogleRedirectDiagnostic('redirect-callback-failed', {
+        errorCode: getGoogleAuthErrorCode(err) || 'unknown',
+        firebaseUserPresent: hasFirebaseUser,
+      });
+    }
     try {
       clearPendingGoogleRedirect();
     } catch {
+      logGoogleRedirectDiagnostic('pending-marker-cleanup-failed', {
+        firebaseUserPresent: hasFirebaseUser,
+      });
+      if (hasFirebaseUser) return { status: 'authenticated-user' };
       return {
         status: 'error',
         code: getGoogleAuthErrorCode(err) || 'auth/web-storage-unsupported',
         error: `${getGoogleAuthErrorMessage(err, 'Google-inloggningen misslyckades.')} Redirectstatusen kunde inte rensas från webbläsaren.`,
       };
     }
+    if (hasFirebaseUser) return { status: 'authenticated-user' };
     return redirectError(err);
   }
+
+  const hasFirebaseUser = Boolean(auth.currentUser);
+  if (redirectWasPending) {
+    logGoogleRedirectDiagnostic('firebase-restore-complete', {
+      redirectResultPresent: Boolean(redirectResult),
+      firebaseUserPresent: hasFirebaseUser,
+    });
+  }
+  try {
+    clearPendingGoogleRedirect();
+  } catch {
+    logGoogleRedirectDiagnostic('pending-marker-cleanup-failed', {
+      firebaseUserPresent: hasFirebaseUser,
+    });
+    if (!redirectResult && hasFirebaseUser) return { status: 'authenticated-user' };
+    if (redirectResult) return { status: 'success' };
+    return {
+      status: 'error',
+      code: 'auth/web-storage-unsupported',
+      error: 'Redirectstatusen kunde inte rensas från webbläsaren. Öppna PasserSI i en vanlig webbläsare.',
+    };
+  }
+
+  if (redirectResult) return { status: 'success' };
+  if (hasFirebaseUser) return { status: 'authenticated-user' };
+  if (redirectWasPending) {
+    return redirectError(Object.assign(new Error('Redirect result missing.'), {
+      code: 'auth/redirect-result-missing',
+    }));
+  }
+  return { status: 'none' };
 }
 
 export async function logoutSecretariatSession(): Promise<void> {

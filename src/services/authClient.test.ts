@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { User } from 'firebase/auth';
 
 const mocks = vi.hoisted(() => ({
+  auth: {
+    currentUser: null as unknown,
+    authStateReady: vi.fn(),
+  },
   getRedirectResult: vi.fn(),
   resolveFirebaseUserRole: vi.fn(),
   signInWithPopup: vi.fn(),
@@ -17,7 +21,7 @@ vi.mock('firebase/auth', () => ({
 }));
 
 vi.mock('../firebase', () => ({
-  auth: { currentUser: null },
+  auth: mocks.auth,
   googleProvider: { providerId: 'google.com' },
   resolveFirebaseUserRole: mocks.resolveFirebaseUserRole,
 }));
@@ -57,6 +61,8 @@ describe('Google authentication flows', () => {
     vi.clearAllMocks();
     sessionStorage.clear();
     localStorage.clear();
+    mocks.auth.currentUser = null;
+    mocks.auth.authStateReady.mockResolvedValue(undefined);
     vi.stubGlobal('window', { sessionStorage, localStorage });
     vi.stubGlobal('localStorage', localStorage);
   });
@@ -100,11 +106,39 @@ describe('Google authentication flows', () => {
   it('handles a successful redirect result and clears the pending marker', async () => {
     sessionStorage.setItem('passersi_google_redirect_pending_v1', 'true');
     mocks.getRedirectResult.mockResolvedValue({ user: createUser() });
+    mocks.auth.authStateReady.mockImplementation(async () => {
+      expect(sessionStorage.getItem('passersi_google_redirect_pending_v1')).toBe('true');
+    });
 
     await expect(completeGoogleRedirectLogin()).resolves.toEqual({ status: 'success' });
 
     expect(sessionStorage.getItem('passersi_google_redirect_pending_v1')).toBeNull();
     expect(mocks.resolveFirebaseUserRole).not.toHaveBeenCalled();
+  });
+
+  it('accepts a restored Firebase user when the redirect result is null', async () => {
+    sessionStorage.setItem('passersi_google_redirect_pending_v1', 'true');
+    mocks.getRedirectResult.mockResolvedValue(null);
+    mocks.auth.currentUser = createUser('restored-uid');
+
+    await expect(completeGoogleRedirectLogin()).resolves.toEqual({
+      status: 'authenticated-user',
+    });
+
+    expect(sessionStorage.getItem('passersi_google_redirect_pending_v1')).toBeNull();
+    expect(mocks.auth.authStateReady).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a restored Firebase user when redirect-result recovery throws', async () => {
+    sessionStorage.setItem('passersi_google_redirect_pending_v1', 'true');
+    mocks.getRedirectResult.mockRejectedValue({ code: 'auth/network-request-failed' });
+    mocks.auth.currentUser = createUser('restored-after-error-uid');
+
+    await expect(completeGoogleRedirectLogin()).resolves.toEqual({
+      status: 'authenticated-user',
+    });
+
+    expect(sessionStorage.getItem('passersi_google_redirect_pending_v1')).toBeNull();
   });
 
   it('treats a normal page load without a pending redirect as no redirect result', async () => {

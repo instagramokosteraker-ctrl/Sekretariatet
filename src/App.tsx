@@ -111,6 +111,7 @@ import {
   verifyStoredSessionOnline,
   completeGoogleRedirectLogin,
   createGoogleAuthSession,
+  hasPendingGoogleRedirect,
   type StoredAuthSession,
   type GoogleRedirectError,
 } from './services/authClient';
@@ -401,27 +402,90 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    let redirectWasPending = false;
+    try {
+      redirectWasPending = hasPendingGoogleRedirect();
+    } catch {
+      setGoogleRedirectError({
+        code: 'auth/web-storage-unsupported',
+        error: 'Webbläsaren kunde inte läsa redirectstatusen. Öppna PasserSI i en vanlig webbläsare.',
+      });
+    }
+
     void completeGoogleRedirectLogin().then((result) => {
       if (!active) return;
-      setGoogleRedirectError(result.status === 'error' ? result : null);
+      if (result.status === 'error') {
+        setGoogleRedirectError(result);
+      } else if (result.status !== 'authenticated-user') {
+        setGoogleRedirectError(null);
+      }
     });
 
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
       if (u) {
+        if (redirectWasPending) {
+          console.info('[Google redirect diagnostic]', {
+            stage: 'firebase-auth-state',
+            firebaseUserPresent: true,
+          });
+        }
         setFirebaseUserPresent(true);
         try {
           const session = await createGoogleAuthSession(u);
           if (!session) {
+            if (redirectWasPending) {
+              console.info('[Google redirect diagnostic]', {
+                stage: 'session-role-resolution',
+                outcome: 'role-unassigned',
+              });
+              setGoogleRedirectError({
+                code: 'auth/role-unassigned',
+                error: 'Firebase autentiserade kontot, men det saknar en tilldelad roll i PasserSI. Be en administratör kontrollera inbjudan och behörighet.',
+              });
+            }
             setStoredAuthSession(null);
             setAuthSession(null);
           } else {
+            if (redirectWasPending) {
+              console.info('[Google redirect diagnostic]', {
+                stage: 'session-role-resolution',
+                outcome: 'resolved',
+              });
+            }
             setStoredAuthSession(session);
             setAuthSession(session);
+            setGoogleRedirectError(null);
           }
-        } catch {
+        } catch (error: unknown) {
+          if (redirectWasPending) {
+            const errorCode =
+              error &&
+              typeof error === 'object' &&
+              'code' in error &&
+              typeof error.code === 'string'
+                ? error.code
+                : 'unknown';
+            console.warn('[Google redirect diagnostic]', {
+              stage: 'session-role-resolution',
+              outcome: 'failed',
+              errorCode,
+            });
+            if (!getStoredAuthSession()) {
+              setGoogleRedirectError({
+                code: 'auth/role-resolution-failed',
+                error: 'Firebase autentiserade kontot, men PasserSI kunde inte verifiera dess roll. Kontrollera nätverksanslutningen och försök igen.',
+              });
+            }
+          }
           // If token fetch fails, preserve existing session
         }
       } else {
+        if (redirectWasPending) {
+          console.info('[Google redirect diagnostic]', {
+            stage: 'firebase-auth-state',
+            firebaseUserPresent: false,
+          });
+        }
         setFirebaseUserPresent(false);
         setStoredAuthSession(null);
         setAuthSession(null);
