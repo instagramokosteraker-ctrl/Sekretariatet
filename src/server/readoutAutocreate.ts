@@ -7,6 +7,11 @@ import { SI_CARD_ASSIGNMENT_SCHEMA_VERSION } from '../types/sportident';
 import {
   reserveLogicalReadoutKeyInTransaction,
 } from './logicalReadoutKeyReservation';
+import {
+  createLogicalReadoutKeyMonitoringEvent,
+  recordLogicalReadoutKeyEvent,
+  type LogicalReadoutKeyMonitoringEvent,
+} from './logicalReadoutKeyMonitoring';
 import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
 import {
   isAtomicLogicalReadoutKeysEnabled,
@@ -218,6 +223,7 @@ export function receiptMatchesLogicalPayload(
   competitionId: string
 ): boolean {
   if (
+    receipt.status === 'DISCARDED' ||
     receipt.ownerUid !== actorUid ||
     typeof receipt.siNumber !== 'number' ||
     typeof receipt.cardSeries !== 'string' ||
@@ -312,8 +318,13 @@ export async function createReadoutCompetitorFromRunnerDb(
   };
   const atomicKeysEnabled = isAtomicLogicalReadoutKeysEnabled();
 
+  const monitoring = {
+    event: null as LogicalReadoutKeyMonitoringEvent | null,
+  };
   try {
-    return await firestore.runTransaction(async (transaction) => {
+    const result = await firestore.runTransaction<ReadoutAutoCreateResult>(
+      async (transaction) => {
+    monitoring.event = null;
     const [
       competitionSnapshot,
       adminSnapshot,
@@ -492,6 +503,12 @@ export async function createReadoutCompetitorFromRunnerDb(
           },
         }
       );
+      monitoring.event = createLogicalReadoutKeyMonitoringEvent(
+        competitionId,
+        receiptId,
+        'runnerdb_autocreate',
+        reservation
+      );
       switch (reservation.status) {
         case 'RESERVED':
           return null;
@@ -505,6 +522,13 @@ export async function createReadoutCompetitorFromRunnerDb(
               competitionId
             )
           ) {
+            monitoring.event = {
+              competitionId,
+              clientReadoutId: receiptId,
+              operation: 'runnerdb_autocreate',
+              outcome: 'CONFLICT',
+              reason: 'KEY_RECEIPT_INCONSISTENT',
+            };
             throw new ReadoutAutoCreateError(
               409,
               'The logical key points to an inconsistent receipt.'
@@ -527,6 +551,13 @@ export async function createReadoutCompetitorFromRunnerDb(
             existingOwner === UNOWNED_RECEIPT_OWNER ||
             !existingCompetitor
           ) {
+            monitoring.event = {
+              competitionId,
+              clientReadoutId: receiptId,
+              operation: 'runnerdb_autocreate',
+              outcome: 'CONFLICT',
+              reason: 'KEY_RECEIPT_INCONSISTENT',
+            };
             throw new ReadoutAutoCreateError(
               409,
               'The logical key points to an inconsistent receipt.'
@@ -703,7 +734,24 @@ export async function createReadoutCompetitorFromRunnerDb(
       replayed: false,
     };
     });
+    if (monitoring.event) recordLogicalReadoutKeyEvent(monitoring.event);
+    return result;
   } catch (error) {
+    const event = monitoring.event;
+    if (event) {
+      if (isRetryableLogicalReadoutTransactionError(error)) {
+        recordLogicalReadoutKeyEvent({
+          ...event,
+          outcome: 'RETRYABLE_ERROR',
+          reason: 'TRANSACTION_RETRYABLE_ERROR',
+        });
+      } else if (
+        event.outcome === 'CONFLICT' ||
+        event.outcome === 'RETRYABLE_ERROR'
+      ) {
+        recordLogicalReadoutKeyEvent(event);
+      }
+    }
     if (
       atomicKeysEnabled &&
       isRetryableLogicalReadoutTransactionError(error)

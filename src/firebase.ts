@@ -33,6 +33,8 @@ import { applyEmergencyTimeOffsets, validateCompetitorReadout } from './utils/re
 import { recomputeSplitRanks } from './utils/splitAnalysis';
 import {
   buildCompetitorDeletionImpact,
+  hasCompetitorReadoutLink,
+  isActiveReadoutReceiptForCompetitor,
   type CompetitorDeletionImpact,
   type CompetitorDeletionReasonCode,
 } from './utils/competitorDeletion';
@@ -5684,6 +5686,11 @@ export async function deleteCompetitorFromFirestore(
       'Deltagaren har tävlingshistorik. Uppdatera sidan och bekräfta raderingen i varningsdialogen.'
     );
   }
+  if (preflightImpact.activeReadoutReceiptCount > 0) {
+    throw new Error(
+      'Deltagaren har aktiva avläsningskvitton. Kasta bort avläsningarna innan deltagaren tas bort.'
+    );
+  }
   const competitionRef = doc(db, 'competitions', context.competitionId);
   const safeCompetitorId = sanitizeFirestoreId(competitorId, 'cmp');
   const competitorRef = doc(
@@ -5726,6 +5733,11 @@ export async function deleteCompetitorFromFirestore(
       if (hasHistory && !acknowledgeHistory) {
         throw new Error(
           'Deltagaren har tävlingshistorik. Uppdatera sidan och bekräfta raderingen i varningsdialogen.'
+        );
+      }
+      if (hasCompetitorReadoutLink(competitor)) {
+        throw new Error(
+          'Deltagaren har avläsningsdata. Kasta bort avläsningarna innan deltagaren tas bort.'
         );
       }
       const finished = ['OK', 'MP', 'PRELIMINARY_FIN'].includes(String(competitor.status));
@@ -5839,6 +5851,16 @@ export async function getCompetitorDeletionImpactFromFirestore(
     ...receiptsByCompetitor.docs.map((snapshot) => snapshot.id),
     ...receiptsBySi.docs.map((snapshot) => snapshot.id),
   ]);
+  const activeReadoutReceiptCount = new Set(
+    [...receiptsByCompetitor.docs, ...receiptsBySi.docs]
+      .filter((snapshot) =>
+        isActiveReadoutReceiptForCompetitor(
+          snapshot.data(),
+          safeCompetitorId
+        )
+      )
+      .map((snapshot) => snapshot.id)
+  ).size;
   const passageIds = new Set(
     [...passagesByCompetitor.docs, ...passagesBySi.docs]
       .filter((snapshot) =>
@@ -5864,6 +5886,7 @@ export async function getCompetitorDeletionImpactFromFirestore(
       Number(Boolean(competitor.readoutAtIso)) +
       (Array.isArray(competitor.punchCodes) ? competitor.punchCodes.length : 0),
     receiptCount: receiptIds.size,
+    activeReadoutReceiptCount,
     radioPassageCount: passageIds.size,
     hasManualFinish:
       competitor.manualFinishTimeSec !== null &&

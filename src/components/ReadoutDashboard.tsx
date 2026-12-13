@@ -87,6 +87,9 @@ interface ReadoutDashboardProps {
     competitorId: string,
     reason: string
   ) => Promise<string | null>;
+  onDiscardUnknownReadout: (
+    record: ReadoutHistoryRecord
+  ) => Promise<void>;
   onDeleteProcessedMpReadout: (
     record: ReadoutHistoryRecord
   ) => Promise<void>;
@@ -146,6 +149,7 @@ export function ReadoutDashboard({
   onUpdateCompetitor,
   onLoadResultReassignmentAudits,
   onApproveManualResult,
+  onDiscardUnknownReadout,
   onDeleteProcessedMpReadout,
   onResolveUnknownCard,
   offlineSnap,
@@ -800,20 +804,21 @@ export function ReadoutDashboard({
   const handleDeleteUnknownReadout = async (record: ReadoutHistoryRecord) => {
     if (!isEligibleUnknownReadoutDeletion(record)) return;
     const confirmed = window.confirm(
-      `Radera avläsning nr ${record.captureSequence} (SI ${formatSiNumber(record.readout.siNumber)}) från den här enhetens historik? Tävlingsresultat och serverns mottagningskvitto påverkas inte.`
+      `Kasta bort avläsning nr ${record.captureSequence} (SI ${formatSiNumber(record.readout.siNumber)}) från tävlingen? Ett kvitto sparas som bortkastat för spårbarhet, men avläsningens unikhetsnyckel frigörs. Avläsningen tas även bort från den här enhetens historik.`
     );
     if (!confirmed) return;
 
     setReadoutDeleteBusyId(record.clientReadoutId);
     setReadoutDeleteError(null);
     try {
+      await onDiscardUnknownReadout(record);
       await readoutHistoryStore.deleteUnknownReadout(record.clientReadoutId);
       setSelectedReadoutId(null);
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Avläsningen kunde inte raderas.';
+        error instanceof Error ? error.message : 'Avläsningen kunde inte kastas bort.';
       setReadoutDeleteError(message);
-      console.error('Could not delete the unknown readout from local history:', error);
+      console.error('Could not discard the unknown readout:', error);
     } finally {
       setReadoutDeleteBusyId(null);
     }
@@ -824,7 +829,7 @@ export function ReadoutDashboard({
   ) => {
     if (!isEligibleProcessedMpReadoutDeletion(record)) return;
     const confirmed = window.confirm(
-      `Ta bort MP-resultatet från avläsning nr ${record.captureSequence} (SI ${formatSiNumber(record.readout.siNumber)})? Om löparen skapades automatiskt från avläsningen tas löparposten också bort ur tävlingen. Annars behålls anmälan utan resultat. Mottagningskvittot sparas för spårbarhet.`
+      `Kasta bort MP-resultatet från avläsning nr ${record.captureSequence} (SI ${formatSiNumber(record.readout.siNumber)})? Om löparen skapades automatiskt från avläsningen tas löparposten också bort ur tävlingen. Annars behålls anmälan utan resultat. Kvittot sparas som bortkastat för spårbarhet och unikhetsnyckeln frigörs.`
     );
     if (!confirmed) return;
 
@@ -1702,8 +1707,8 @@ export function ReadoutDashboard({
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {readoutDeleteBusyId === selectedReadout.clientReadoutId
-                  ? 'Raderar…'
-                  : 'Radera avläsning'}
+                  ? 'Kastar bort…'
+                  : 'Kasta bort avläsning'}
               </button>
             </div>
           )}

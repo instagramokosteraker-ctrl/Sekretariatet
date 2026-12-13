@@ -1,6 +1,12 @@
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  type DocumentReference,
+  type Firestore,
+  type QuerySnapshot,
+} from 'firebase-admin/firestore';
 import { SI_CARD_ASSIGNMENT_SCHEMA_VERSION } from '../types/sportident';
 import { createPublicResultDocumentFromFirestore } from '../utils/publicResultProjection';
+import { isLogicalReadoutKeyDocument } from '../utils/logicalReadoutKey';
 
 export interface ReadoutDeletionActor {
   uid: string;
@@ -11,6 +17,11 @@ export interface ReadoutDeletionResult {
   readoutId: string;
   competitorId: string;
   competitorRemoved: boolean;
+}
+
+export interface UnknownReadoutDiscardResult {
+  status: 'DISCARDED' | 'REPLAYED';
+  readoutId: string;
 }
 
 export class ReadoutDeletionError extends Error {
@@ -46,6 +57,32 @@ function sameNumberArray(left: unknown, right: unknown): boolean {
   );
 }
 
+function getLogicalKeyToRelease(
+  keySnapshot: QuerySnapshot,
+  readoutId: string
+): DocumentReference | null {
+  if (keySnapshot.empty) return null;
+  if (keySnapshot.size !== 1) {
+    throw new ReadoutDeletionError(
+      409,
+      'The readout has inconsistent logical key aliases.'
+    );
+  }
+  const key = keySnapshot.docs[0];
+  const data = key.data();
+  if (
+    !isLogicalReadoutKeyDocument(data) ||
+    data.keyHash !== key.id ||
+    data.clientReadoutId !== readoutId
+  ) {
+    throw new ReadoutDeletionError(
+      409,
+      'The readout logical key is inconsistent and cannot be safely released.'
+    );
+  }
+  return key.ref;
+}
+
 export async function deleteReadoutResult(
   firestore: Firestore,
   actor: ReadoutDeletionActor,
@@ -68,6 +105,7 @@ export async function deleteReadoutResult(
   const receiptCollection = competitionRef.collection('readoutReceipts');
   const receiptRef = receiptCollection.doc(readoutId);
   const deletionRef = competitionRef.collection('readoutDeletions').doc(readoutId);
+  const logicalKeyCollection = competitionRef.collection('logicalReadoutKeys');
   const adminRef = firestore.collection('admins').doc(actorUid);
   const officialRef = firestore.collection('roleAssignments').doc(actorUid);
 
@@ -102,7 +140,11 @@ export async function deleteReadoutResult(
     }
     if (deletionSnapshot.exists) {
       const deletion = deletionSnapshot.data() ?? {};
-      if (deletion.operationId !== operationId || deletion.actorUid !== actorUid) {
+      if (
+        deletion.operationId !== operationId ||
+        deletion.actorUid !== actorUid ||
+        deletion.reason !== 'UNINTENDED_MP_READOUT'
+      ) {
         throw new ReadoutDeletionError(409, 'This readout has already been removed.');
       }
       if (typeof deletion.competitorId !== 'string') {
@@ -154,6 +196,7 @@ export async function deleteReadoutResult(
       correctionSnapshot,
       originalReceiptsSnapshot,
       currentReceiptsSnapshot,
+      logicalKeySnapshot,
     ] = await Promise.all([
       transaction.get(competitorRef),
       transaction.get(publicResultRef),
@@ -161,6 +204,9 @@ export async function deleteReadoutResult(
       transaction.get(receiptCollection.where('competitorId', '==', competitorId)),
       transaction.get(
         receiptCollection.where('currentCompetitorId', '==', competitorId)
+      ),
+      transaction.get(
+        logicalKeyCollection.where('clientReadoutId', '==', readoutId)
       ),
     ]);
     if (!competitorSnapshot.exists) {
@@ -210,6 +256,10 @@ export async function deleteReadoutResult(
         'Multiple readouts are associated with this competitor; no result was changed.'
       );
     }
+    const logicalKeyToRelease = getLogicalKeyToRelease(
+      logicalKeySnapshot,
+      readoutId
+    );
 
     const isReadoutCreatedCompetitor = competitor.readoutReceiptId === readoutId;
     const currentCompetitorCount = Number(competition.competitorCount);
@@ -334,6 +384,7 @@ export async function deleteReadoutResult(
       competitorId,
       competitorRemoved: isReadoutCreatedCompetitor,
       reason: 'UNINTENDED_MP_READOUT',
+      receiptStatus: 'DISCARDED',
       actorUid,
       actorRole: isSuperAdmin
         ? 'SUPER_ADMIN'
@@ -343,11 +394,143 @@ export async function deleteReadoutResult(
       priorResult,
       createdAt: updatedAt,
     });
+    transaction.update(receiptRef, {
+      status: 'DISCARDED',
+      discardedAt: updatedAt,
+      discardedBy: actorUid,
+      discardReason: 'UNINTENDED_MP_READOUT',
+      updatedAt,
+    });
+    if (logicalKeyToRelease) transaction.delete(logicalKeyToRelease);
     return {
       status: 'DELETED',
       readoutId,
       competitorId,
       competitorRemoved: isReadoutCreatedCompetitor,
     };
+  });
+}
+
+export async function discardUnknownReadout(
+  firestore: Firestore,
+  actor: ReadoutDeletionActor,
+  competitionIdInput: string,
+  readoutIdInput: string,
+  input: unknown
+): Promise<UnknownReadoutDiscardResult> {
+  const competitionId = requireId(competitionIdInput, 'competition ID');
+  const readoutId = requireId(readoutIdInput, 'readout ID');
+  const actorUid = requireId(actor.uid, 'user ID');
+  const operationId =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>).operationId
+      : null;
+  if (!isValidOperationId(operationId)) {
+    throw new ReadoutDeletionError(400, 'A valid deletion operation ID is required.');
+  }
+
+  const competitionRef = firestore.collection('competitions').doc(competitionId);
+  const receiptRef = competitionRef.collection('readoutReceipts').doc(readoutId);
+  const deletionRef = competitionRef.collection('readoutDeletions').doc(readoutId);
+  const logicalKeyCollection = competitionRef.collection('logicalReadoutKeys');
+  const adminRef = firestore.collection('admins').doc(actorUid);
+  const officialRef = firestore.collection('roleAssignments').doc(actorUid);
+
+  return firestore.runTransaction(async (transaction) => {
+    const [
+      competitionSnapshot,
+      adminSnapshot,
+      officialSnapshot,
+      receiptSnapshot,
+      deletionSnapshot,
+      logicalKeySnapshot,
+    ] = await Promise.all([
+      transaction.get(competitionRef),
+      transaction.get(adminRef),
+      transaction.get(officialRef),
+      transaction.get(receiptRef),
+      transaction.get(deletionRef),
+      transaction.get(
+        logicalKeyCollection.where('clientReadoutId', '==', readoutId)
+      ),
+    ]);
+    if (!competitionSnapshot.exists) {
+      throw new ReadoutDeletionError(404, 'Competition was not found.');
+    }
+
+    const competition = competitionSnapshot.data() ?? {};
+    const adminRole = adminSnapshot.data()?.role;
+    const officialRole = officialSnapshot.data()?.role;
+    const isSuperAdmin = adminRole === 'SUPER_ADMIN';
+    const isRaceAdmin = adminRole === 'RACE_ADMIN';
+    if (!isSuperAdmin && !isRaceAdmin && !READOUT_ROLES.has(String(officialRole))) {
+      throw new ReadoutDeletionError(403, 'An authorized readout official is required.');
+    }
+    if (isRaceAdmin && competition.ownerUid !== actorUid) {
+      throw new ReadoutDeletionError(403, 'The caller does not own this competition.');
+    }
+    if (deletionSnapshot.exists) {
+      const deletion = deletionSnapshot.data() ?? {};
+      if (
+        deletion.operationId !== operationId ||
+        deletion.actorUid !== actorUid ||
+        deletion.reason !== 'UNINTENDED_UNKNOWN_READOUT'
+      ) {
+        throw new ReadoutDeletionError(409, 'This readout has already been removed.');
+      }
+      return { status: 'REPLAYED', readoutId };
+    }
+    if (competition.status === 'COMPLETED' && !isSuperAdmin) {
+      throw new ReadoutDeletionError(
+        409,
+        'Readout results cannot be removed from a completed competition.'
+      );
+    }
+    if (!receiptSnapshot.exists) {
+      throw new ReadoutDeletionError(404, 'Readout receipt was not found.');
+    }
+    const receipt = receiptSnapshot.data() ?? {};
+    if (
+      receipt.receiptId !== readoutId ||
+      receipt.clientReadoutId !== readoutId ||
+      receipt.competitionId !== competitionId ||
+      receipt.status !== 'UNKNOWN' ||
+      receipt.competitorId !== ''
+    ) {
+      throw new ReadoutDeletionError(
+        409,
+        'Only an unlinked unknown readout can be discarded.'
+      );
+    }
+    const logicalKeyToRelease = getLogicalKeyToRelease(
+      logicalKeySnapshot,
+      readoutId
+    );
+    const updatedAt = FieldValue.serverTimestamp();
+    transaction.update(receiptRef, {
+      status: 'DISCARDED',
+      discardedAt: updatedAt,
+      discardedBy: actorUid,
+      discardReason: 'UNINTENDED_UNKNOWN_READOUT',
+      updatedAt,
+    });
+    if (logicalKeyToRelease) transaction.delete(logicalKeyToRelease);
+    transaction.create(deletionRef, {
+      operationId,
+      readoutId,
+      competitionId,
+      competitorId: '',
+      competitorRemoved: false,
+      reason: 'UNINTENDED_UNKNOWN_READOUT',
+      receiptStatus: 'DISCARDED',
+      actorUid,
+      actorRole: isSuperAdmin
+        ? 'SUPER_ADMIN'
+        : isRaceAdmin
+          ? 'RACE_ADMIN'
+          : String(officialRole),
+      createdAt: updatedAt,
+    });
+    return { status: 'DISCARDED', readoutId };
   });
 }

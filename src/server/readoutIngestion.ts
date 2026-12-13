@@ -19,6 +19,11 @@ import {
 import {
   reserveLogicalReadoutKeyInTransaction,
 } from './logicalReadoutKeyReservation';
+import {
+  createLogicalReadoutKeyMonitoringEvent,
+  recordLogicalReadoutKeyEvent,
+  type LogicalReadoutKeyMonitoringEvent,
+} from './logicalReadoutKeyMonitoring';
 import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
 import {
   isAtomicLogicalReadoutKeysEnabled,
@@ -334,8 +339,13 @@ export async function ingestUnknownReadout(
     competitorId: '',
   };
 
+  const monitoring = {
+    event: null as LogicalReadoutKeyMonitoringEvent | null,
+  };
   try {
-    return await firestore.runTransaction(async (transaction) => {
+    const result = await firestore.runTransaction<UnknownReadoutIngestionResult>(
+      async (transaction) => {
+      monitoring.event = null;
       const [competitionSnapshot, adminSnapshot, officialSnapshot, receiptSnapshot] =
         await Promise.all([
           transaction.get(competitionRef),
@@ -434,6 +444,12 @@ export async function ingestUnknownReadout(
             },
           }
         );
+        monitoring.event = createLogicalReadoutKeyMonitoringEvent(
+          competitionId,
+          receiptId,
+          'ingest_unknown_readout',
+          reservation
+        );
         if (reservation.status === 'RESERVED') {
           return { status: 'UNKNOWN', competitorId: null, replayed: false };
         }
@@ -449,6 +465,13 @@ export async function ingestUnknownReadout(
             ) ||
             existingReceipt.stationCode !== input.stationCode
           ) {
+            monitoring.event = {
+              competitionId,
+              clientReadoutId: receiptId,
+              operation: 'ingest_unknown_readout',
+              outcome: 'CONFLICT',
+              reason: 'KEY_RECEIPT_INCONSISTENT',
+            };
             throw new ReadoutIngestionError(
               409,
               'The logical key points to an inconsistent receipt.'
@@ -471,7 +494,24 @@ export async function ingestUnknownReadout(
       });
       return { status: 'UNKNOWN', competitorId: null, replayed: false };
     });
+    if (monitoring.event) recordLogicalReadoutKeyEvent(monitoring.event);
+    return result;
   } catch (error) {
+    const event = monitoring.event;
+    if (event) {
+      if (isRetryableLogicalReadoutTransactionError(error)) {
+        recordLogicalReadoutKeyEvent({
+          ...event,
+          outcome: 'RETRYABLE_ERROR',
+          reason: 'TRANSACTION_RETRYABLE_ERROR',
+        });
+      } else if (
+        event.outcome === 'CONFLICT' ||
+        event.outcome === 'RETRYABLE_ERROR'
+      ) {
+        recordLogicalReadoutKeyEvent(event);
+      }
+    }
     if (
       atomicKeysEnabled &&
       isRetryableLogicalReadoutTransactionError(error)
@@ -529,8 +569,13 @@ export async function ingestReadout(
     currentCompetitorId: input.competitorId,
   };
 
+  const monitoring = {
+    event: null as LogicalReadoutKeyMonitoringEvent | null,
+  };
   try {
-    return await firestore.runTransaction(async (transaction) => {
+    const result = await firestore.runTransaction<ReadoutIngestionResult>(
+      async (transaction) => {
+    monitoring.event = null;
     const [
       competitionSnapshot,
       adminSnapshot,
@@ -692,6 +737,12 @@ export async function ingestReadout(
           receiptData,
         }
       );
+      monitoring.event = createLogicalReadoutKeyMonitoringEvent(
+        competitionId,
+        receiptId,
+        'ingest_readout',
+        reservation
+      );
       switch (reservation.status) {
         case 'RESERVED':
           break;
@@ -720,6 +771,13 @@ export async function ingestReadout(
             !matchedReceiptId ||
             existingOwner === UNOWNED_RECEIPT_OWNER
           ) {
+            monitoring.event = {
+              competitionId,
+              clientReadoutId: receiptId,
+              operation: 'ingest_readout',
+              outcome: 'CONFLICT',
+              reason: 'KEY_RECEIPT_INCONSISTENT',
+            };
             throw new ReadoutIngestionError(
               409,
               'The logical key points to an inconsistent receipt.'
@@ -819,7 +877,24 @@ export async function ingestReadout(
       replayed: false,
     };
     });
+    if (monitoring.event) recordLogicalReadoutKeyEvent(monitoring.event);
+    return result;
   } catch (error) {
+    const event = monitoring.event;
+    if (event) {
+      if (isRetryableLogicalReadoutTransactionError(error)) {
+        recordLogicalReadoutKeyEvent({
+          ...event,
+          outcome: 'RETRYABLE_ERROR',
+          reason: 'TRANSACTION_RETRYABLE_ERROR',
+        });
+      } else if (
+        event.outcome === 'CONFLICT' ||
+        event.outcome === 'RETRYABLE_ERROR'
+      ) {
+        recordLogicalReadoutKeyEvent(event);
+      }
+    }
     if (
       atomicKeysEnabled &&
       isRetryableLogicalReadoutTransactionError(error)

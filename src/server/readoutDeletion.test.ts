@@ -2,7 +2,13 @@ import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { deleteReadoutResult, ReadoutDeletionError } from './readoutDeletion';
+import { createLogicalReadoutKeyHash } from '../utils/logicalReadoutKey';
+import {
+  discardUnknownReadout,
+  deleteReadoutResult,
+  ReadoutDeletionError,
+} from './readoutDeletion';
+import { reserveLogicalReadoutKeyAndReceipt } from './logicalReadoutKeyReservation';
 
 const emulatorDescribe = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
 
@@ -22,7 +28,7 @@ emulatorDescribe('deleteReadoutResult', () => {
     await deleteApp(app);
   });
 
-  async function seedReadout(autoCreated = false) {
+  async function seedReadout(autoCreated = false, withLogicalKey = false) {
     const suffix = randomUUID().replace(/-/g, '');
     const competitionId = `evt_${suffix}`;
     const actorUid = `usr_${suffix}`;
@@ -36,6 +42,22 @@ emulatorDescribe('deleteReadoutResult', () => {
     const assignmentRef = competitionRef
       .collection('siCardAssignments')
       .doc(String(siNumber));
+    const keyInput = {
+      competitionId,
+      competitorId,
+      currentCompetitorId: competitorId,
+      siNumber,
+      cardSeries: 'SI-Card 10',
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      punchCodes: [31],
+      punchTimes: [37000],
+    };
+    const keyHash = await createLogicalReadoutKeyHash(keyInput);
+    const logicalKeyRef = competitionRef
+      .collection('logicalReadoutKeys')
+      .doc(keyHash);
     const now = Timestamp.now();
 
     await Promise.all([
@@ -123,6 +145,19 @@ emulatorDescribe('deleteReadoutResult', () => {
             }),
           ]
         : []),
+      ...(withLogicalKey
+        ? [
+            logicalKeyRef.set({
+              keyHash,
+              clientReadoutId: readoutId,
+              competitorId,
+              currentCompetitorId: competitorId,
+              siNumber,
+              createdAt: now,
+              schemaVersion: 1,
+            }),
+          ]
+        : []),
     ]);
 
     return {
@@ -135,10 +170,12 @@ emulatorDescribe('deleteReadoutResult', () => {
       receiptRef,
       publicResultRef,
       assignmentRef,
+      logicalKeyRef,
+      keyInput,
     };
   }
 
-  it('resets an existing competitor result and preserves the immutable receipt', async () => {
+  it('resets an existing competitor result and retains a discarded audit receipt', async () => {
     const seeded = await seedReadout();
     const operationId = `readout-delete-${randomUUID().replace(/-/g, '')}`;
 
@@ -165,7 +202,13 @@ emulatorDescribe('deleteReadoutResult', () => {
       punchTimes: [],
     });
     expect((await seeded.publicResultRef.get()).data()?.status).toBe('REGISTERED');
-    expect((await seeded.receiptRef.get()).data()?.status).toBe('PROCESSED');
+    expect((await seeded.receiptRef.get()).data()).toMatchObject({
+      status: 'DISCARDED',
+      competitorId: seeded.competitorId,
+      currentCompetitorId: seeded.competitorId,
+      discardReason: 'UNINTENDED_MP_READOUT',
+      discardedBy: seeded.actorUid,
+    });
     expect(
       (
         await seeded.competitionRef
@@ -179,6 +222,7 @@ emulatorDescribe('deleteReadoutResult', () => {
       competitorId: seeded.competitorId,
       competitorRemoved: false,
       reason: 'UNINTENDED_MP_READOUT',
+      receiptStatus: 'DISCARDED',
       actorUid: seeded.actorUid,
     });
     expect((await seeded.competitionRef.get()).data()).toMatchObject({
@@ -222,6 +266,144 @@ emulatorDescribe('deleteReadoutResult', () => {
       finishedCount: 0,
     });
     expect((await seeded.receiptRef.get()).exists).toBe(true);
+  });
+
+  it('marks a removed MP receipt discarded and releases its key for a later readout', async () => {
+    const seeded = await seedReadout(false, true);
+
+    await deleteReadoutResult(
+      firestore,
+      { uid: seeded.actorUid },
+      seeded.competitionId,
+      seeded.readoutId,
+      { operationId: `readout-delete-${randomUUID().replace(/-/g, '')}` }
+    );
+
+    expect((await seeded.receiptRef.get()).data()).toMatchObject({
+      status: 'DISCARDED',
+      competitorId: seeded.competitorId,
+      currentCompetitorId: seeded.competitorId,
+      discardReason: 'UNINTENDED_MP_READOUT',
+      discardedBy: seeded.actorUid,
+    });
+    expect((await seeded.logicalKeyRef.get()).exists).toBe(false);
+
+    const nextReadoutId = `ro_${randomUUID().replace(/-/g, '')}`;
+    const reservation = await reserveLogicalReadoutKeyAndReceipt(firestore, {
+      competitionId: seeded.competitionId,
+      clientReadoutId: nextReadoutId,
+      keyInput: seeded.keyInput,
+      receiptData: {
+        receiptId: nextReadoutId,
+        clientReadoutId: nextReadoutId,
+        competitionId: seeded.competitionId,
+        ownerUid: seeded.actorUid,
+        siNumber: seeded.keyInput.siNumber,
+        cardSeries: seeded.keyInput.cardSeries,
+        checkTimeSec: seeded.keyInput.checkTimeSec,
+        startTimeSec: seeded.keyInput.startTimeSec,
+        finishTimeSec: seeded.keyInput.finishTimeSec,
+        punchCodes: seeded.keyInput.punchCodes,
+        punchTimes: seeded.keyInput.punchTimes,
+        status: 'PROCESSED',
+        competitorId: seeded.competitorId,
+        currentCompetitorId: seeded.competitorId,
+      },
+    });
+    expect(reservation.status).toBe('RESERVED');
+  });
+
+  it('discards an unknown receipt and releases its actor-scoped key idempotently', async () => {
+    const suffix = randomUUID().replace(/-/g, '');
+    const competitionId = `evt_${suffix}`;
+    const actorUid = `usr_${suffix}`;
+    const readoutId = `ro_${suffix}`;
+    const competitionRef = firestore.collection('competitions').doc(competitionId);
+    const receiptRef = competitionRef.collection('readoutReceipts').doc(readoutId);
+    const keyInput = {
+      competitionId,
+      competitorId: '',
+      currentCompetitorId: '',
+      actorUid,
+      siNumber: 510124,
+      cardSeries: 'SI-Card 10',
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      punchCodes: [31],
+      punchTimes: [37000],
+    };
+    const keyHash = await createLogicalReadoutKeyHash(keyInput);
+    const keyRef = competitionRef.collection('logicalReadoutKeys').doc(keyHash);
+    const operationId = `readout-delete-${readoutId}`;
+    await Promise.all([
+      competitionRef.set({
+        competitionId,
+        ownerUid: `owner_${suffix}`,
+        status: 'LIVE',
+      }),
+      firestore.collection('roleAssignments').doc(actorUid).set({
+        uid: actorUid,
+        role: 'READOUT',
+      }),
+      receiptRef.set({
+        receiptId: readoutId,
+        clientReadoutId: readoutId,
+        competitionId,
+        ownerUid: actorUid,
+        siNumber: keyInput.siNumber,
+        cardSeries: keyInput.cardSeries,
+        checkTimeSec: keyInput.checkTimeSec,
+        startTimeSec: keyInput.startTimeSec,
+        finishTimeSec: keyInput.finishTimeSec,
+        punchCodes: keyInput.punchCodes,
+        punchTimes: keyInput.punchTimes,
+        status: 'UNKNOWN',
+        competitorId: '',
+      }),
+      keyRef.set({
+        keyHash,
+        clientReadoutId: readoutId,
+        competitorId: '',
+        currentCompetitorId: '',
+        actorUid,
+        siNumber: keyInput.siNumber,
+        createdAt: Timestamp.now(),
+        schemaVersion: 1,
+      }),
+    ]);
+
+    const result = await discardUnknownReadout(
+      firestore,
+      { uid: actorUid },
+      competitionId,
+      readoutId,
+      { operationId }
+    );
+    const replay = await discardUnknownReadout(
+      firestore,
+      { uid: actorUid },
+      competitionId,
+      readoutId,
+      { operationId }
+    );
+
+    expect(result.status).toBe('DISCARDED');
+    expect(replay.status).toBe('REPLAYED');
+    expect((await receiptRef.get()).data()).toMatchObject({
+      status: 'DISCARDED',
+      competitorId: '',
+      discardReason: 'UNINTENDED_UNKNOWN_READOUT',
+      discardedBy: actorUid,
+    });
+    expect((await keyRef.get()).exists).toBe(false);
+    expect(
+      (await competitionRef.collection('readoutDeletions').doc(readoutId).get()).data()
+    ).toMatchObject({
+      reason: 'UNINTENDED_UNKNOWN_READOUT',
+      receiptStatus: 'DISCARDED',
+      actorUid,
+    });
   });
 
   it('refuses to remove an OK result', async () => {

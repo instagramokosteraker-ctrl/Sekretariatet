@@ -263,6 +263,53 @@ emulatorDescribe('createReadoutCompetitorFromRunnerDb', () => {
     }
   });
 
+  it('allows a new autocreate after a matching historical receipt was discarded', async () => {
+    const fixture = await seedReadout();
+    const discardedReceiptId = `ro_discarded_${randomUUID().replace(/-/g, '')}`;
+    try {
+      await fixture.competitionRef
+        .collection('readoutReceipts')
+        .doc(discardedReceiptId)
+        .set({
+          receiptId: discardedReceiptId,
+          clientReadoutId: discardedReceiptId,
+          competitionId: fixture.competitionId,
+          ownerUid: fixture.actorUid,
+          siNumber: fixture.request.siNumber,
+          cardSeries: fixture.request.cardSeries,
+          checkTimeSec: fixture.request.checkTimeSec,
+          startTimeSec: fixture.request.startTimeSec,
+          finishTimeSec: fixture.request.finishTimeSec,
+          punchCodes: fixture.request.punchCodes,
+          punchTimes: fixture.request.punchTimes,
+          status: 'DISCARDED',
+          competitorId: '',
+          currentCompetitorId: '',
+          discardReason: 'UNINTENDED_UNKNOWN_READOUT',
+          discardedBy: fixture.actorUid,
+          discardedAt: new Date(),
+        });
+
+      const result = await createReadoutCompetitorFromRunnerDb(
+        firestore,
+        { uid: fixture.actorUid },
+        fixture.competitionId,
+        fixture.receiptId,
+        fixture.request
+      );
+
+      expect(result).toMatchObject({
+        status: 'PROCESSED',
+        competitorId: fixture.competitorId,
+        replayed: false,
+      });
+      expect((await fixture.receiptRef.get()).data()?.status).toBe('PROCESSED');
+      expect((await fixture.competitorRef.get()).exists).toBe(true);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it('handles concurrent logical autocreate attempts without creating a duplicate competitor', async () => {
     vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
     const fixture = await seedReadout();

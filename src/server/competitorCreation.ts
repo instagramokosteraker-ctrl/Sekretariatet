@@ -8,8 +8,16 @@ import {
   UNOWNED_RECEIPT_OWNER,
 } from '../utils/readoutIdentity';
 import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
-import { isAtomicLogicalReadoutKeysEnabled } from './logicalReadoutKeyFeatureFlag';
+import {
+  isAtomicLogicalReadoutKeysEnabled,
+  isRetryableLogicalReadoutTransactionError,
+} from './logicalReadoutKeyFeatureFlag';
 import { reassignLogicalReadoutKeyAliasInTransaction } from './logicalReadoutKeyReservation';
+import {
+  createLogicalReadoutKeyMonitoringEvent,
+  recordLogicalReadoutKeyEvent,
+  type LogicalReadoutKeyMonitoringEvent,
+} from './logicalReadoutKeyMonitoring';
 
 export interface CompetitorCreationActor {
   uid: string;
@@ -314,7 +322,13 @@ export async function createCompetitorWithAssignment(
     : null;
   const atomicKeysEnabled = isAtomicLogicalReadoutKeysEnabled();
 
-  return firestore.runTransaction(async (transaction) => {
+  const monitoring = {
+    event: null as LogicalReadoutKeyMonitoringEvent | null,
+  };
+  try {
+    const result = await firestore.runTransaction<CompetitorCreationResult>(
+      async (transaction) => {
+    monitoring.event = null;
     const [
       competitionSnapshot,
       competitorSnapshot,
@@ -551,6 +565,21 @@ export async function createCompetitorWithAssignment(
             newCurrentCompetitorId: competitorId,
           }
         );
+        monitoring.event = createLogicalReadoutKeyMonitoringEvent(
+          competitionId,
+          readoutReceiptPromotion.clientReadoutId,
+          'direct_entry_promotion',
+          aliasOutcome
+        );
+        if (aliasOutcome.status === 'ALREADY_EXISTS') {
+          monitoring.event = {
+            competitionId,
+            clientReadoutId: readoutReceiptPromotion.clientReadoutId,
+            operation: 'direct_entry_promotion',
+            outcome: 'CONFLICT',
+            reason: 'TARGET_ALIAS_OCCUPIED',
+          };
+        }
         if (
           aliasOutcome.status === 'CONFLICT' ||
           aliasOutcome.status === 'ALREADY_EXISTS'
@@ -733,5 +762,25 @@ export async function createCompetitorWithAssignment(
         : {}),
       ...(logicalKeyStatus ? { logicalKeyStatus } : {}),
     };
-  });
+    });
+    if (monitoring.event) recordLogicalReadoutKeyEvent(monitoring.event);
+    return result;
+  } catch (error) {
+    const event = monitoring.event;
+    if (event) {
+      if (isRetryableLogicalReadoutTransactionError(error)) {
+        recordLogicalReadoutKeyEvent({
+          ...event,
+          outcome: 'RETRYABLE_ERROR',
+          reason: 'TRANSACTION_RETRYABLE_ERROR',
+        });
+      } else if (
+        event.outcome === 'CONFLICT' ||
+        event.outcome === 'RETRYABLE_ERROR'
+      ) {
+        recordLogicalReadoutKeyEvent(event);
+      }
+    }
+    throw error;
+  }
 }

@@ -94,6 +94,7 @@ import {
   createDuplicateReadoutHistoryUpdate,
   getWrongCompetitorIssueUpdateForFailure,
   isEligibleProcessedMpReadoutDeletion,
+  isEligibleUnknownReadoutDeletion,
   isEligibleWrongCompetitorReadout,
   readoutHistoryStore,
   sortReadoutHistory,
@@ -1341,6 +1342,34 @@ export default function App() {
       );
       await readoutHistoryStore.removeReadoutFromHistory(record.clientReadoutId);
       localStorage.removeItem(storageKey);
+    },
+    [activeEventId]
+  );
+
+  const discardUnknownReadout = useCallback(
+    async (record: ReadoutHistoryRecord) => {
+      const currentRecord = readoutHistoryStore.getRecord(record.clientReadoutId);
+      if (
+        !currentRecord ||
+        currentRecord.eventId !== activeEventId ||
+        !isEligibleUnknownReadoutDeletion(currentRecord)
+      ) {
+        throw new Error('Endast en synkroniserad okänd avläsning kan kastas bort.');
+      }
+
+      const operationId = `readout-delete-${record.clientReadoutId}`;
+      const response = await apiFetch(
+        `/api/firestore/competitions/${encodeURIComponent(activeEventId)}/readouts/${encodeURIComponent(record.clientReadoutId)}/discard`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ operationId }),
+        }
+      );
+      await readApiResponseJson<{
+        status: 'DISCARDED' | 'REPLAYED';
+        readoutId: string;
+      }>(response, 'Den okända avläsningen kunde inte kastas bort.');
     },
     [activeEventId]
   );
@@ -4619,6 +4648,7 @@ export default function App() {
                     }
                   }}
                   onDeleteProcessedMpReadout={deleteProcessedMpReadout}
+                  onDiscardUnknownReadout={discardUnknownReadout}
                   onResolveUnknownCard={(record, siNumber, details) =>
                     handleCreateDirectEntry({
                       siNumber,

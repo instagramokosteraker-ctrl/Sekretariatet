@@ -46,6 +46,7 @@ import {
   ReadoutReassignmentError,
 } from './src/server/readoutReassignment';
 import {
+  discardUnknownReadout,
   deleteReadoutResult,
   ReadoutDeletionError,
 } from './src/server/readoutDeletion';
@@ -4542,6 +4543,41 @@ async function startServer() {
         }
         console.error('Readout result deletion failed:', error);
         res.status(500).json({ error: 'The readout result could not be removed.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/firestore/competitions/:competitionId/readouts/:readoutId/discard',
+    async (req, res) => {
+      const sessionUser = (
+        req as express.Request & { authUser?: AuthSessionUser }
+      ).authUser;
+      if (
+        !sessionUser ||
+        (sessionUser.sessionKind !== 'ADMIN' &&
+          !['READOUT', 'FOREST', 'SPEAKER'].includes(sessionUser.officialRole))
+      ) {
+        res.status(403).json({ error: 'An authorized readout official is required.' });
+        return;
+      }
+
+      try {
+        const result = await discardUnknownReadout(
+          getTrustedFirestore(),
+          { uid: sessionUser.uid },
+          req.params.competitionId,
+          req.params.readoutId,
+          req.body
+        );
+        res.status(result.status === 'REPLAYED' ? 200 : 201).json(result);
+      } catch (error) {
+        if (error instanceof ReadoutDeletionError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Unknown readout discard failed:', error);
+        res.status(500).json({ error: 'The unknown readout could not be discarded.' });
       }
     }
   );

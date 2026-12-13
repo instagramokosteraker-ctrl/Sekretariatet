@@ -29,8 +29,16 @@ import {
 } from '../utils/readoutReassignment';
 import { mapFirestoreCompetitor } from '../utils/firestoreLiveResults';
 import type { LogicalReadoutKeyInput } from '../utils/logicalReadoutKey';
-import { isAtomicLogicalReadoutKeysEnabled } from './logicalReadoutKeyFeatureFlag';
+import {
+  isAtomicLogicalReadoutKeysEnabled,
+  isRetryableLogicalReadoutTransactionError,
+} from './logicalReadoutKeyFeatureFlag';
 import { reassignLogicalReadoutKeyAliasInTransaction } from './logicalReadoutKeyReservation';
+import {
+  createLogicalReadoutKeyMonitoringEvent,
+  recordLogicalReadoutKeyEvent,
+  type LogicalReadoutKeyMonitoringEvent,
+} from './logicalReadoutKeyMonitoring';
 
 export interface ReadoutReassignmentActor {
   uid: string;
@@ -322,7 +330,13 @@ export async function reassignReadoutResult(
   const adminRef = firestore.collection('admins').doc(actorUid);
   const officialRef = firestore.collection('roleAssignments').doc(actorUid);
 
-  return firestore.runTransaction(async (transaction) => {
+  const monitoring = {
+    event: null as LogicalReadoutKeyMonitoringEvent | null,
+  };
+  try {
+    const result = await firestore.runTransaction<ResultReassignmentResponse>(
+      async (transaction) => {
+    monitoring.event = null;
     const [
       competitionSnapshot,
       adminSnapshot,
@@ -818,6 +832,12 @@ export async function reassignReadoutResult(
             newCurrentCompetitorId: targetCompetitorId,
           }
         );
+        monitoring.event = createLogicalReadoutKeyMonitoringEvent(
+          competitionId,
+          readoutId,
+          'readout_reassignment',
+          aliasOutcome
+        );
         if (
           aliasOutcome.status === 'CONFLICT' ||
           aliasOutcome.status === 'ALREADY_EXISTS'
@@ -903,5 +923,25 @@ export async function reassignReadoutResult(
       correctedCompetitorId: targetCompetitorId,
       audit,
     };
-  });
+    });
+    if (monitoring.event) recordLogicalReadoutKeyEvent(monitoring.event);
+    return result;
+  } catch (error) {
+    const event = monitoring.event;
+    if (event) {
+      if (isRetryableLogicalReadoutTransactionError(error)) {
+        recordLogicalReadoutKeyEvent({
+          ...event,
+          outcome: 'RETRYABLE_ERROR',
+          reason: 'TRANSACTION_RETRYABLE_ERROR',
+        });
+      } else if (
+        event.outcome === 'CONFLICT' ||
+        event.outcome === 'RETRYABLE_ERROR'
+      ) {
+        recordLogicalReadoutKeyEvent(event);
+      }
+    }
+    throw error;
+  }
 }

@@ -25,6 +25,7 @@ export interface ReadoutConsistencyCompetitionInput {
   keys: ReadoutInventoryDocument[];
   competitors: ReadoutInventoryDocument[];
   corrections: ReadoutInventoryDocument[];
+  deletions?: ReadoutInventoryDocument[];
 }
 
 export type ReadoutInventorySeverity = 'INFO' | 'WARNING' | 'BLOCKER';
@@ -36,6 +37,7 @@ export interface ReadoutInventoryFinding {
   receiptId?: string;
   keyId?: string;
   correctionId?: string;
+  deletionId?: string;
   relatedIds?: string[];
 }
 
@@ -156,6 +158,33 @@ function correctionCurrentCompetitorId(data: Data): string | null {
   return typeof corrected.id === 'string' ? corrected.id : null;
 }
 
+function isValidDiscardAudit(
+  deletion: Data,
+  receipt: Data,
+  competitionId: string,
+  receiptId: string
+): boolean {
+  if (
+    deletion.readoutId !== receiptId ||
+    deletion.competitionId !== competitionId ||
+    !isValidId(deletion.actorUid) ||
+    typeof deletion.operationId !== 'string' ||
+    !/^readout-delete-[a-zA-Z0-9_-]{1,128}$/.test(deletion.operationId)
+  ) {
+    return false;
+  }
+  if (deletion.reason === 'UNINTENDED_MP_READOUT') {
+    return (
+      typeof deletion.competitorId === 'string' &&
+      deletion.competitorId === receipt.competitorId
+    );
+  }
+  return (
+    deletion.reason === 'UNINTENDED_UNKNOWN_READOUT' &&
+    deletion.competitorId === ''
+  );
+}
+
 function sortCorrections(
   left: ReadoutInventoryDocument,
   right: ReadoutInventoryDocument
@@ -221,7 +250,7 @@ function addFinding(
   fields: Partial<
     Pick<
       ReadoutInventoryFinding,
-      'receiptId' | 'keyId' | 'correctionId' | 'relatedIds'
+      'receiptId' | 'keyId' | 'correctionId' | 'deletionId' | 'relatedIds'
     >
   > = {}
 ): void {
@@ -248,6 +277,7 @@ export async function analyzeReadoutCompetition(
   const receiptsById = new Map(input.receipts.map((doc) => [doc.id, doc]));
   const competitorsById = new Map(input.competitors.map((doc) => [doc.id, doc]));
   const correctionsByReadoutId = new Map<string, ReadoutInventoryDocument[]>();
+  const deletionsByReadoutId = new Map<string, ReadoutInventoryDocument>();
   const keysByReceiptId = new Map<string, ReadoutInventoryDocument[]>();
   const keysById = new Map(input.keys.map((doc) => [doc.id, doc]));
 
@@ -267,6 +297,36 @@ export async function analyzeReadoutCompetition(
     const current = correctionsByReadoutId.get(readoutId) ?? [];
     current.push(correction);
     correctionsByReadoutId.set(readoutId, current);
+  }
+
+  for (const deletion of input.deletions ?? []) {
+    const readoutId = correctionReadoutId(deletion.data);
+    if (!readoutId || !receiptsById.has(readoutId)) {
+      addFinding(
+        findings,
+        'BLOCKER',
+        'ORPHAN_READOUT_DELETION_HISTORY',
+        'Readout deletion history does not reference an existing receipt.',
+        { deletionId: deletion.id, ...(readoutId ? { receiptId: readoutId } : {}) }
+      );
+      orphanIds.add(`deletion:${deletion.id}`);
+      continue;
+    }
+    const existingDeletion = deletionsByReadoutId.get(readoutId);
+    if (existingDeletion) {
+      addFinding(
+        findings,
+        'BLOCKER',
+        'MULTIPLE_READOUT_DELETION_AUDITS',
+        'More than one deletion audit references the same receipt.',
+        {
+          receiptId: readoutId,
+          relatedIds: [existingDeletion.id, deletion.id],
+        }
+      );
+      continue;
+    }
+    deletionsByReadoutId.set(readoutId, deletion);
   }
 
   for (const key of input.keys) {
@@ -328,6 +388,83 @@ export async function analyzeReadoutCompetition(
         'Receipt document identity fields do not match its path.',
         { receiptId }
       );
+    }
+
+    const deletionAudit = deletionsByReadoutId.get(receiptId);
+    const hasValidDiscardAudit =
+      deletionAudit !== undefined &&
+      isValidDiscardAudit(
+        deletionAudit.data,
+        receipt,
+        input.competitionId,
+        receiptId
+      );
+    const isLegacyDiscard =
+      receipt.status !== 'DISCARDED' && hasValidDiscardAudit;
+    const hasValidReceiptDiscardMetadata =
+      typeof receipt.discardReason === 'string' &&
+      receipt.discardReason.length > 0 &&
+      isValidId(receipt.discardedBy) &&
+      receipt.discardedAt !== undefined;
+    const hasIntentionalDiscardEvidence =
+      isLegacyDiscard ||
+      (receipt.status === 'DISCARDED' &&
+        hasValidReceiptDiscardMetadata &&
+        hasValidDiscardAudit);
+    if (deletionAudit && !hasValidDiscardAudit) {
+      addFinding(
+        findings,
+        'BLOCKER',
+        'INVALID_READOUT_DELETION_AUDIT',
+        'Readout deletion audit does not match the receipt identity or discard metadata.',
+        { receiptId, deletionId: deletionAudit.id }
+      );
+    }
+    if (receipt.status === 'DISCARDED' || isLegacyDiscard) {
+      const discardedKeys = keysByReceiptId.get(receiptId) ?? [];
+      if (discardedKeys.length > 0) {
+        addFinding(
+          findings,
+          'BLOCKER',
+          'DISCARDED_RECEIPT_HAS_LOGICAL_KEY',
+          'Discarded receipt still holds a logical key and may block a later readout.',
+          { receiptId, relatedIds: discardedKeys.map((key) => key.id) }
+        );
+        for (const key of discardedKeys) orphanIds.add(`key:${key.id}`);
+      } else if (hasIntentionalDiscardEvidence) {
+        addFinding(
+          findings,
+          'INFO',
+          'INTENTIONALLY_DISCARDED_RECEIPT',
+          'Receipt is retained as an audit record and does not reserve logical uniqueness.',
+          { receiptId }
+        );
+      }
+      if (
+        receipt.status === 'DISCARDED' && !hasIntentionalDiscardEvidence
+      ) {
+        addFinding(
+          findings,
+          'BLOCKER',
+          'INVALID_DISCARD_METADATA',
+          'Discarded receipt is missing valid receipt or deletion audit metadata.',
+          { receiptId }
+        );
+      }
+      if (
+        (correctionsByReadoutId.get(receiptId) ?? []).some((correction) =>
+          correctionIsApplied(correction.data)
+        )
+      ) {
+        addFinding(
+          findings,
+          'BLOCKER',
+          'DISCARDED_RECEIPT_HAS_REASSIGNMENT_HISTORY',
+          'A receipt with applied reassignment history is marked discarded.',
+          { receiptId }
+        );
+      }
+      continue;
     }
 
     const originalOwner =
@@ -697,12 +834,18 @@ export async function inventoryReadoutConsistency(
   const reports: ReadoutCompetitionInventoryReport[] = [];
   for (const id of competitionIds) {
     const competitionRef = competitionsRef.doc(id);
-    const [receiptSnapshot, keySnapshot, competitorSnapshot, correctionSnapshot] =
-      await Promise.all([
+    const [
+      receiptSnapshot,
+      keySnapshot,
+      competitorSnapshot,
+      correctionSnapshot,
+      deletionSnapshot,
+    ] = await Promise.all([
         competitionRef.collection('readoutReceipts').get(),
         competitionRef.collection('logicalReadoutKeys').get(),
         competitionRef.collection('competitors').get(),
         competitionRef.collection('readoutCorrections').get(),
+        competitionRef.collection('readoutDeletions').get(),
       ]);
     reports.push(
       await analyzeReadoutCompetition({
@@ -720,6 +863,10 @@ export async function inventoryReadoutConsistency(
           data: snapshot.data(),
         })),
         corrections: correctionSnapshot.docs.map((snapshot) => ({
+          id: snapshot.id,
+          data: snapshot.data(),
+        })),
+        deletions: deletionSnapshot.docs.map((snapshot) => ({
           id: snapshot.id,
           data: snapshot.data(),
         })),

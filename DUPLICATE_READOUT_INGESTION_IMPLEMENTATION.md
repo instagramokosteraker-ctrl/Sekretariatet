@@ -813,6 +813,7 @@ Added a read-only Firestore inventory service in
 - `competitions/{competitionId}/logicalReadoutKeys`
 - `competitions/{competitionId}/competitors`
 - `competitions/{competitionId}/readoutCorrections`
+- `competitions/{competitionId}/readoutDeletions`
 
 The inventory can inspect one competition or all competitions:
 
@@ -991,6 +992,183 @@ Validation for this continuation:
 - `npm run build` — passed; existing Vite native-config and large-chunk
   warnings remain.
 
+## Phase 5I deleted/discarded readout lifecycle (follow-up to the 2026-12-12 inventory)
+
+### Root cause and existing paths
+
+- The processed-MP removal service removed the result and, for readout-created
+  competitors, deleted the competitor and public result. It kept the receipt
+  in `readoutReceipts` as `PROCESSED` and did not release a logical key. The
+  receipt therefore continued to resolve to the deleted competitor and the
+  inventory correctly reported `STALE_CURRENT_COMPETITOR_ID`.
+- The unknown-readout "delete" action only removed the row from the device's
+  IndexedDB history. Its UI explicitly stated that the server receipt and
+  competition were unaffected, leaving an `UNKNOWN` receipt and any reserved
+  key active.
+- Direct competitor deletion removed the competitor and public result but did
+  not update readout receipts. It can now proceed only after active receipts
+  have been discarded. The preflight checks receipt ownership; the mutation
+  also rejects a competitor that still has readout-backed state.
+- Reassignment updates receipt ownership and moves the logical key alias in
+  one transaction. Its corrections remain audit history; discarded receipts
+  with applied reassignment history are inventory blockers.
+
+### Lifecycle policy implemented
+
+Receipts remain immutable-identity audit documents; intentional removal
+transitions their status to `DISCARDED`, preserving `competitorId`,
+`currentCompetitorId`, raw card data, and existing audit fields. The operation
+adds `discardReason`, `discardedBy`, and `discardedAt`, and records an entry in
+`readoutDeletions`. The transition and deletion of the receipt's single
+validated logical key happen atomically. Invalid or multiple key aliases fail
+closed rather than being silently deleted.
+
+This applies to both synced unlinked UNKNOWN readouts and eligible uncorrected
+MP readouts. The UNKNOWN UI now calls the trusted server endpoint before
+removing the local-history item. Direct competitor deletion is blocked while
+active receipts reference that competitor; discarded receipts no longer block
+deletion. A subsequent readout with a new `clientReadoutId` can reserve the
+same logical identity after its discarded key has been released. A retry of
+the discarded receipt's original ID remains a conflict rather than recreating
+the receipt. Autocreate's payload-match lookup also ignores discarded receipts,
+so a matching old payload does not trigger an inconsistency response when a
+new readout ID is used.
+
+No existing Firestore documents were changed. No readout was discarded,
+deleted, backfilled, or recreated, and the atomic-uniqueness feature flag
+remains disabled.
+
+### Historical inventory classification
+
+- A `DISCARDED` receipt with valid discard metadata and no logical key is
+  **INFO** (`INTENTIONALLY_DISCARDED_RECEIPT`). Its preserved owner reference
+  is audit-only: a missing competitor is not a stale-owner finding, and the
+  receipt does not count toward logical duplicates or missing-key warnings.
+- For compatibility, a legacy `PROCESSED` receipt with a matching,
+  well-formed `readoutDeletions` audit (`UNINTENDED_MP_READOUT`) is also treated
+  as intentionally discarded. This recognizes the previous deletion behavior
+  without changing receipt data. Invalid/multiple deletion audits remain
+  blockers.
+- A discarded receipt that still has a logical key is a **BLOCKER**
+  (`DISCARDED_RECEIPT_HAS_LOGICAL_KEY`), because the key can prevent a later
+  legitimate readout.
+- Missing/invalid discard metadata or applied reassignment history on a
+  discarded receipt is a **BLOCKER**.
+- A receipt not marked `DISCARDED` whose current owner is missing remains a
+  **BLOCKER** (`STALE_CURRENT_COMPETITOR_ID`). This includes historical
+  receipts from before this lifecycle change; they are not silently reclassified
+  as intentional discards.
+- A logical key pointing to a missing receipt remains a **BLOCKER**.
+
+### Tests and remaining blockers
+
+Added tests for:
+
+- processed-MP discard marking the receipt and releasing its key, followed by
+  successful reservation of the same logical identity under a new readout ID;
+- UNKNOWN discard releasing its actor-scoped key and idempotent retry;
+- autocreate proceeding after a matching historical UNKNOWN receipt was
+  intentionally discarded;
+- inventory treating an intentionally discarded receipt with a deleted former
+  owner as INFO, not as a duplicate or stale-owner blocker;
+- inventory blocking a discarded receipt whose logical key was not released;
+- competitor deletion predicates ignoring discarded receipts and refusing
+  active readout references/readout-backed competitor state.
+
+The user identifies the historical receipt mentioned in the task as an
+intentional hardware-test discard. It was not modified. The existing inventory
+did not inspect `readoutDeletions`, so its stale-owner blocker is not yet
+reclassified. Rerun the updated read-only inventory: a valid matching legacy
+deletion audit will classify it as INFO; if no matching audit exists, the
+receipt remains a blocker for explicit authorized reconciliation. Atomic
+uniqueness remains disabled.
+
+Validation:
+
+- `npm run lint` — passed.
+- `npm run build` — passed; existing Vite native-config and large-chunk
+  warnings remain.
+- `npm test` — passed: **327 passed, 66 skipped**. Skips are emulator-gated
+  tests when run without the emulator.
+- `npm run test:emulator` — passed: **393 passed, 0 failed, 0 skipped** on the
+  Firestore emulator using the dedicated `demo-passersi-logical-readout-key-tests`
+  project; Firestore rules suites **4/4 passed**.
+- Focused post-change emulator rerun — **14/14** readout deletion and autocreate
+  tests passed with the repository's 20-second test timeout.
+
+## Phase 5H.1 live inventory results (2026-12-12)
+
+### Authentication and target
+
+The requested target was explicitly set to project
+`ai-studio-applet-webapp-72c01` and Firestore database
+`ai-studio-kopiaavoksekreta-4d24d0cc-1fd7-4b98-ba1a-8c6f95c187df`. The
+Firebase Admin SDK successfully authenticated with `applicationDefault()`
+using the supplied ADC file path. The project and named database were
+explicitly selected. A read-only query listed two competition documents:
+
+| Competition ID | Name | Status | Test marker |
+| --- | --- | --- | --- |
+| `evt-1796295606049-r9vmo6` | Nattråttan Etapp 2 | UPCOMING | None |
+| `evt-1797022436721-q5b5u2` | Skinkloppet | UPCOMING | None |
+
+Neither document contains an `isTest`, `test`, or equivalent test-purpose
+field. The user selected `evt-1796295606049-r9vmo6` (Nattråttan Etapp 2) as
+the test competition. The existing inventory was then run for that competition
+only.
+
+### Inventory report
+
+```json
+{
+  "status": "COMPLETED_READ_ONLY",
+  "authentication": "VERIFIED",
+  "projectId": "ai-studio-applet-webapp-72c01",
+  "databaseId": "ai-studio-kopiaavoksekreta-4d24d0cc-1fd7-4b98-ba1a-8c6f95c187df",
+  "competitionId": "evt-1796295606049-r9vmo6",
+  "receiptCount": 37,
+  "logicalKeyCount": 0,
+  "duplicateLogicalReadouts": 0,
+  "orphanKeys": 0,
+  "missingKeys": 37,
+  "legacyKeylessReceiptWarnings": 37,
+  "ownershipInconsistencies": 1,
+  "reassignmentInconsistencies": 0,
+  "findingsBySeverity": {
+    "INFO": 0,
+    "WARNING": 37,
+    "BLOCKER": 1
+  },
+  "blockerFindings": [
+    {
+      "severity": "BLOCKER",
+      "code": "STALE_CURRENT_COMPETITOR_ID",
+      "receiptId": "ro-8db38e89-2e45-455b-9f2a-c1fe91534162",
+      "relatedCompetitorId": "cmp_ro_1sh7e6q_1pb2owm",
+      "message": "Resolved current owner does not exist in this competition."
+    }
+  ]
+}
+```
+
+All 37 receipts have no logical key and were classified by the inventory as
+`RECEIPT_WITHOUT_LOGICAL_KEY` warnings, consistent with pre-activation legacy
+receipts. There were no reassigned receipts missing a current-owner alias.
+The one stale-owner blocker is an additional finding on a receipt that also
+has the expected keyless warning; it is not counted as a reassignment-history
+inconsistency. No duplicate logical groups, orphan keys, or explicit
+reassignment-history/alias inconsistencies were reported.
+
+### Readiness and remaining blockers
+
+**Not ready for controlled activation.** Resolve and verify the stale
+`currentCompetitorId` reference, then rerun the inventory and review any
+remaining `BLOCKER` findings. Complete production transaction monitoring and
+rollout checks before considering activation. The inventory is a best-effort
+non-transactional read and should be rerun during a quiet period before
+activation. No Firestore documents were changed, no keys were backfilled, and
+atomic uniqueness and production ingestion remain unchanged.
+
 ## Prior 5H.1 staging-only assessment
 
 ### Safety review
@@ -999,8 +1177,8 @@ The CLI requires `FIREBASE_PROJECT_ID` and an explicit `--competition <id>`
 or `--all` scope. It initializes the Admin SDK and the inventory code only
 reads documents: the selected competition document (or competition
 collection), then `readoutReceipts`, `logicalReadoutKeys`, `competitors`, and
-`readoutCorrections`. No Firestore write, batch, or transaction operation is
-used.
+`readoutCorrections` and `readoutDeletions`. No Firestore write, batch, or
+transaction operation is used.
 
 The CLI does not independently verify that a project is staging or that its
 credentials are read-only; the operator must verify both before invoking it.
@@ -1051,3 +1229,122 @@ Validation for this execution:
 - `npm run lint` — passed.
 - `npm run build` — passed; existing Vite native-config and large-chunk
   warnings remain.
+
+## Phase 5H.1 historical inventory rerun (2026-12-13)
+
+The inventory was rerun for Nattråttan Etapp 2
+(`evt-1796295606049-r9vmo6`) after the discard-audit recognition change.
+Firebase Admin SDK ADC authentication was verified without displaying or
+storing the access token. The CLI was invoked with both
+`FIREBASE_PROJECT_ID=ai-studio-applet-webapp-72c01` and
+`FIRESTORE_DATABASE_ID=ai-studio-kopiaavoksekreta-4d24d0cc-1fd7-4b98-ba1a-8c6f95c187df`
+explicitly set. Code inspection confirmed the CLI and inventory analyzer use
+Firestore reads only (`get()`); no writes, batches, or transactions are used.
+
+### Results
+
+| Measure | Rerun result | Previous inventory |
+| --- | ---: | ---: |
+| Receipts | 37 | 37 |
+| Logical keys | 0 | 0 |
+| Duplicate logical readouts | 0 | 0 |
+| Orphan keys | 0 | 0 |
+| Keyless legacy receipts reported as warnings | 36 | 37 |
+| Intentionally discarded receipts | 1 | Not recognized |
+| Ownership inconsistencies / stale owner blockers | 0 | 1 |
+| Reassignment inconsistencies | 0 | 0 |
+
+Receipt `ro-8db38e89-2e45-455b-9f2a-c1fe91534162` is now recognized as
+`INTENTIONALLY_DISCARDED_RECEIPT` (INFO). Its deletion audit passes the
+inventory's validation, so the historical missing competitor reference
+`cmp_ro_1sh7e6q_1pb2owm` is retained as audit information and is no longer an
+active stale-owner blocker. The other 36 receipts remain keyless legacy
+receipts and are reported as WARNING; no logical keys were backfilled.
+
+Severity totals: **INFO 1, WARNING 36, BLOCKER 0**. The report completed as
+`BEST_EFFORT_NON_TRANSACTIONAL_READ`. No Firestore data was modified and
+`ENABLE_ATOMIC_LOGICAL_READOUT_KEYS` remains disabled.
+
+### Readiness and remaining blockers
+
+The rerun clears the specific data-integrity blocker from the previous report.
+There are **no current inventory BLOCKER findings**. This is a **CONDITIONAL
+GO for a controlled staging-only activation**, not approval to enable the flag
+in production or in an environment whose staging status is unverified.
+
+Before activation, explicitly confirm that the selected project/competition
+are the intended controlled test environment; the competition metadata has no
+test marker. Also document acceptance of the 36 pre-activation keyless
+receipts: because they have no logical-key aliases, uniqueness enforcement
+will not retroactively reserve those historical identities. Keep the rollout
+limited to staging, monitor reservation/reassignment outcomes, and rerun the
+read-only inventory immediately before activation. No production activation
+or data repair is authorized by this inventory.
+
+## Phase 5I minimal monitoring and controlled activation readiness
+
+### Structured server monitoring
+
+Added `src/server/logicalReadoutKeyMonitoring.ts`. After the enclosing
+Firestore transaction completes, the server writes one JSON event to
+`console.info` for each observed atomic-key outcome. Events include:
+
+- `competitionId`
+- `clientReadoutId`
+- `operation`
+- `outcome`
+- ISO-8601 `timestamp`
+- Optional bounded `reason` code for conflicts
+- A process-local `counters` snapshot
+
+Instrumented operations are `ingest_readout`, `ingest_unknown_readout`,
+`runnerdb_autocreate`, `readout_reassignment`, and `direct_entry_promotion`.
+Reservation counters track `RESERVED`, `ALREADY_EXISTS`, `CONFLICT`, and
+`RETRYABLE_ERROR`; `LEGACY_NO_KEY` separately records a compatible legacy
+receipt encountered during reassignment or Direct Entry promotion. Conflict
+reasons distinguish key/receipt inconsistencies and occupied reassignment
+aliases. Outcome logging is deferred until the transaction result is known so
+Firestore callback retries do not count uncommitted reservations as
+successful. The counters reset when the server process restarts; log
+aggregation should be used for durable totals.
+
+The event formatter only emits the identifiers and categorical fields above.
+It does not include SI numbers, competitor or user details, `rawHex`, payloads,
+credential values, or exception messages.
+
+### Feature flag and rollback
+
+`ENABLE_ATOMIC_LOGICAL_READOUT_KEYS` remains **disabled by default**:
+`isAtomicLogicalReadoutKeysEnabled()` returns false when the variable is unset
+or anything other than the exact string `true`. This change does not set or
+enable it.
+
+To roll back a controlled activation:
+
+1. Set `ENABLE_ATOMIC_LOGICAL_READOUT_KEYS=false` (or remove the variable) in
+   the server environment.
+2. Restart or redeploy every server instance so the disabled setting is
+   active.
+3. Confirm logs no longer show atomic-key reservation outcomes, then perform
+   the normal readout smoke checks for a known competitor, UNKNOWN receipt,
+   autocreate, and reassignment.
+4. Confirm receipts and results continue through their existing workflows.
+
+Disabling the flag stops new atomic-key reservation and alias operations; it
+does **not** delete or deactivate logical-key documents already created.
+Rollback must not manually delete those documents. Existing reads and result
+processing remain unchanged.
+
+### Tests and activation readiness
+
+Added unit coverage for structured fields, timestamps, counters, diagnostic
+reasons, and default-off flag semantics. The existing emulator ingestion test
+also verifies an actual `RESERVED` event after a successful transaction.
+
+**Readiness: CONDITIONAL GO for a limited test-environment activation only.**
+The flag is still off. Before enabling it, deploy this monitoring version and
+confirm structured logs reach the chosen log sink; agree how the 36 historical
+keyless receipts are handled, since they have no aliases and are not
+retroactively covered by uniqueness; then rerun the read-only inventory and
+retain the rollback operator and smoke-test results. Do not treat this as
+production activation approval.

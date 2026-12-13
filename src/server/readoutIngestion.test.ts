@@ -191,6 +191,7 @@ emulatorDescribe('ingestReadout', () => {
 
   it('reserves one key atomically and replays an exact retry when enabled', async () => {
     vi.stubEnv('ENABLE_ATOMIC_LOGICAL_READOUT_KEYS', 'true');
+    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const fixture = await seedReadout();
     const input = {
       ...fixture.input,
@@ -231,7 +232,23 @@ emulatorDescribe('ingestReadout', () => {
       });
       expect((await fixture.receiptCollection.get()).size).toBe(1);
       expect((await fixture.competitionRef.get()).data()?.finishedCount).toBe(1);
+      const monitoringLog = log.mock.calls.find(([message]) =>
+        String(message).includes('"operation":"ingest_readout"')
+      )?.[0];
+      expect(monitoringLog).toBeDefined();
+      const monitoringEvent = JSON.parse(
+        String(monitoringLog)
+      ) as Record<string, unknown>;
+      expect(monitoringEvent).toMatchObject({
+        competitionId: fixture.competitionId,
+        clientReadoutId: fixture.receiptId,
+        operation: 'ingest_readout',
+        outcome: 'RESERVED',
+      });
+      expect(typeof monitoringEvent.timestamp).toBe('string');
+      expect(monitoringEvent).not.toHaveProperty('rawHex');
     } finally {
+      log.mockRestore();
       await fixture.cleanup();
     }
   });

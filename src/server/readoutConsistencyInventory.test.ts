@@ -63,7 +63,7 @@ function mockFirestore(
     Partial<
       Pick<
         ReadoutConsistencyCompetitionInput,
-        'receipts' | 'keys' | 'competitors' | 'corrections'
+        'receipts' | 'keys' | 'competitors' | 'corrections' | 'deletions'
       >
     >
   >
@@ -223,6 +223,138 @@ describe('readout consistency inventory', () => {
     expect(report.blockerCount).toBe(0);
     expect(report.findings).toEqual([]);
     expect(report.keyCount).toBe(1);
+  });
+
+  it('classifies discarded receipts as audit-only and ignores missing former owners', async () => {
+    const competitionId = 'evt_discarded';
+    const discarded = processedReceipt(competitionId, 'ro_discarded', {
+      status: 'DISCARDED',
+      competitorId: 'cmp_deleted',
+      currentCompetitorId: 'cmp_deleted',
+      discardReason: 'UNINTENDED_MP_READOUT',
+      discardedBy: 'actor_1',
+      discardedAt: new Date('2026-01-03T00:00:00.000Z'),
+    });
+    const legacyDiscard = processedReceipt(competitionId, 'ro_legacy_discard', {
+      competitorId: 'cmp_deleted',
+      currentCompetitorId: 'cmp_deleted',
+    });
+    const active = processedReceipt(competitionId, 'ro_legitimate');
+    const activeKeyHash = await createLogicalReadoutKeyHash({
+      competitionId,
+      competitorId: 'cmp_original',
+      currentCompetitorId: 'cmp_original',
+      siNumber: 8500190,
+      cardSeries: 'SI-Card 10',
+      checkTimeSec: -1,
+      startTimeSec: 36000,
+      finishTimeSec: 40000,
+      punchCodes: [31, 32],
+      punchTimes: [37000, 38000],
+    });
+
+    const report = await analyzeReadoutCompetition({
+      competitionId,
+      receipts: [discarded, legacyDiscard, active],
+      keys: [keyDocument(activeKeyHash, 'ro_legitimate')],
+      competitors: [
+        {
+          id: 'cmp_original',
+          data: { competitorId: 'cmp_original', competitionId },
+        },
+      ],
+      corrections: [],
+      deletions: [
+        {
+          id: 'ro_discarded',
+          data: {
+            readoutId: 'ro_discarded',
+            competitionId,
+            operationId: 'readout-delete-ro_discarded',
+            actorUid: 'actor_1',
+            competitorId: 'cmp_deleted',
+            reason: 'UNINTENDED_MP_READOUT',
+          },
+        },
+        {
+          id: 'ro_legacy_discard',
+          data: {
+            readoutId: 'ro_legacy_discard',
+            competitionId,
+            operationId: 'readout-delete-ro_legacy_discard',
+            actorUid: 'actor_1',
+            competitorId: 'cmp_deleted',
+            reason: 'UNINTENDED_MP_READOUT',
+          },
+        },
+      ],
+    });
+
+    expect(report.duplicateCount).toBe(0);
+    expect(report.blockerCount).toBe(0);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        severity: 'INFO',
+        code: 'INTENTIONALLY_DISCARDED_RECEIPT',
+        receiptId: 'ro_discarded',
+      })
+    );
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        severity: 'INFO',
+        code: 'INTENTIONALLY_DISCARDED_RECEIPT',
+        receiptId: 'ro_legacy_discard',
+      })
+    );
+    for (const receiptId of ['ro_discarded', 'ro_legacy_discard']) {
+      expect(
+        report.findings.some(
+          (finding) =>
+            ['STALE_CURRENT_COMPETITOR_ID', 'RECEIPT_WITHOUT_LOGICAL_KEY'].includes(
+              finding.code
+            ) && finding.receiptId === receiptId
+        )
+      ).toBe(false);
+    }
+  });
+
+  it('blocks discarded receipts whose logical keys were not released', async () => {
+    const competitionId = 'evt_discarded_key';
+    const discarded = processedReceipt(competitionId, 'ro_discarded_key', {
+      status: 'DISCARDED',
+      discardReason: 'UNINTENDED_UNKNOWN_READOUT',
+      discardedBy: 'actor_1',
+      discardedAt: new Date('2026-01-03T00:00:00.000Z'),
+    });
+    const hash = `sha256:${'d'.repeat(64)}`;
+
+    const report = await analyzeReadoutCompetition({
+      competitionId,
+      receipts: [discarded],
+      keys: [keyDocument(hash, 'ro_discarded_key')],
+      competitors: [],
+      corrections: [],
+      deletions: [
+        {
+          id: 'ro_discarded_key',
+          data: {
+            readoutId: 'ro_discarded_key',
+            competitionId,
+            operationId: 'readout-delete-ro_discarded_key',
+            actorUid: 'actor_1',
+            competitorId: 'cmp_original',
+            reason: 'UNINTENDED_MP_READOUT',
+          },
+        },
+      ],
+    });
+
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        severity: 'BLOCKER',
+        code: 'DISCARDED_RECEIPT_HAS_LOGICAL_KEY',
+      })
+    );
   });
 
   it('supports a single competition or all competitions using reads only', async () => {
