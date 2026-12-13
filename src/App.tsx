@@ -109,7 +109,10 @@ import {
   logoutSecretariatSession,
   subscribeAuthSession,
   verifyStoredSessionOnline,
+  completeGoogleRedirectLogin,
+  createGoogleAuthSession,
   type StoredAuthSession,
+  type GoogleRedirectError,
 } from './services/authClient';
 import {
   getStockholmTodayIso,
@@ -139,8 +142,6 @@ import {
   updateRunnerDbEntryInFirestore,
   recalculateCompetitionFromFirestore,
   auth,
-  googleProvider,
-  resolveFirebaseUserRole,
   subscribePublicCompetitionSummaries,
   subscribeCompetitionMetadataFromFirestore,
   loadClubSettingsFromFirestore,
@@ -368,6 +369,8 @@ export default function App() {
     getStoredAuthSession()
   );
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [googleRedirectError, setGoogleRedirectError] =
+    useState<GoogleRedirectError | null>(null);
 
   const [roleMode, setRoleMode] = useState<OfficialRoleMode>(() => {
     if (typeof window === 'undefined') return 'ALL';
@@ -397,33 +400,21 @@ export default function App() {
   const [createEventModalOpen, setCreateEventModalOpen] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    void completeGoogleRedirectLogin().then((result) => {
+      if (!active) return;
+      setGoogleRedirectError(result.status === 'error' ? result : null);
+    });
+
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
       if (u) {
         setFirebaseUserPresent(true);
         try {
-          const token = await u.getIdToken();
-          const assignedRole = await resolveFirebaseUserRole(u);
-          if (!assignedRole) {
+          const session = await createGoogleAuthSession(u);
+          if (!session) {
             setStoredAuthSession(null);
             setAuthSession(null);
           } else {
-            const isOfficial = assignedRole.kind === 'OFFICIAL';
-            const session: StoredAuthSession = {
-              token,
-              user: {
-                sessionKind: isOfficial ? 'OFFICIAL' : 'ADMIN',
-                uid: u.uid,
-                displayName: u.displayName || u.email || 'Administratör',
-                email: u.email,
-                adminTier: assignedRole.adminTier,
-                officialRole: assignedRole.officialRole || 'ALL',
-                lockedEventId: null,
-                lockedEventName: null,
-                authMethod: 'GOOGLE',
-                issuedAt: new Date().toISOString(),
-                expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
-              },
-            };
             setStoredAuthSession(session);
             setAuthSession(session);
           }
@@ -443,6 +434,7 @@ export default function App() {
     });
 
     return () => {
+      active = false;
       unsubAuth();
       unsubSession();
     };
@@ -3307,6 +3299,8 @@ export default function App() {
           status: c.status,
         }))}
         clubSettings={clubSettings}
+        googleRedirectError={googleRedirectError}
+        onDismissGoogleRedirectError={() => setGoogleRedirectError(null)}
         onAuthenticated={(sess) => {
           setAuthSession(sess);
           if (sess.user.sessionKind !== 'ADMIN') {

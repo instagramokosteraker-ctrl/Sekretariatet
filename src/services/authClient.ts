@@ -1,6 +1,9 @@
 import {
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
+  type User,
 } from 'firebase/auth';
 import {
   auth,
@@ -17,9 +20,81 @@ export interface StoredAuthSession {
 }
 
 const SESSION_STORAGE_KEY = 'passersi_auth_session_v1';
+const GOOGLE_REDIRECT_PENDING_KEY = 'passersi_google_redirect_pending_v1';
 
 type AuthListener = (session: StoredAuthSession | null) => void;
 const listeners = new Set<AuthListener>();
+
+export interface GoogleRedirectError {
+  code: string;
+  error: string;
+}
+
+export type GoogleRedirectResult =
+  | { status: 'none' | 'success' }
+  | ({ status: 'error' } & GoogleRedirectError);
+
+function getGoogleAuthErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return message.match(/auth\/[a-z0-9-]+/i)?.[0].toLowerCase() || '';
+}
+
+function isGoogleDisallowedUserAgent(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const details = err as {
+    code?: unknown;
+    message?: unknown;
+    customData?: { _tokenResponse?: { error?: unknown; error_description?: unknown } };
+  };
+  const text = [
+    details.code,
+    details.message,
+    details.customData?._tokenResponse?.error,
+    details.customData?._tokenResponse?.error_description,
+  ].filter((value): value is string => typeof value === 'string').join(' ');
+  return /disallowed[_\s-]*user[_\s-]*agent/i.test(text);
+}
+
+export function getGoogleAuthErrorMessage(err: unknown, fallback: string): string {
+  if (isGoogleDisallowedUserAgent(err)) {
+    return 'Google har blockerat inloggningen eftersom webbläsaren inte är tillåten för OAuth. Använd en vanlig webbläsare. Vi försöker inte kringgå Googles begränsning.';
+  }
+
+  switch (getGoogleAuthErrorCode(err)) {
+    case 'auth/unauthorized-domain':
+      return 'Den här webbadressen är inte godkänd för Firebase-inloggning. Be administratören kontrollera Firebase Authorized domains.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Google-omdirigering stöds inte i den här webbläsarmiljön. Öppna PasserSI i en vanlig webbläsare.';
+    case 'auth/network-request-failed':
+      return 'Nätverksfel under Google-inloggningen. Kontrollera anslutningen och försök igen.';
+    case 'auth/web-storage-unsupported':
+      return 'Webbläsaren blockerar den lagring som krävs för säker inloggning. Öppna PasserSI i en vanlig webbläsare.';
+    case 'auth/redirect-result-missing':
+      return 'Google-inloggningen återkom utan ett verifierbart resultat. Starta om inloggningen.';
+    case 'auth/popup-blocked':
+      return 'Webbläsaren blockerade inloggningsfönstret. Prova knappen ”Fortsätt med Google i samma flik”.';
+    default:
+      return err instanceof Error && err.message ? err.message : fallback;
+  }
+}
+
+function redirectError(err: unknown): GoogleRedirectResult {
+  const code = getGoogleAuthErrorCode(err) || 'auth/redirect-failed';
+  return {
+    status: 'error',
+    code,
+    error: getGoogleAuthErrorMessage(err, 'Google-inloggningen misslyckades.'),
+  };
+}
+
+function clearPendingGoogleRedirect(): void {
+  if (typeof window !== 'undefined') {
+    window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+  }
+}
 
 export function apiWebSocketUrl(path: string): string {
   const url = new URL(path, window.location.origin);
@@ -181,6 +256,30 @@ export async function verifyStoredSessionOnline(): Promise<StoredAuthSession | n
   return getStoredAuthSession();
 }
 
+export async function createGoogleAuthSession(user: User): Promise<StoredAuthSession | null> {
+  const token = await user.getIdToken();
+  const role = await resolveFirebaseUserRole(user);
+  if (!role) return null;
+
+  const isOfficial = role.kind === 'OFFICIAL';
+  return {
+    token,
+    user: {
+      sessionKind: isOfficial ? 'OFFICIAL' : 'ADMIN',
+      uid: user.uid,
+      displayName: user.displayName || user.email || 'Administratör',
+      email: user.email,
+      adminTier: role.adminTier,
+      officialRole: role.officialRole || 'ALL',
+      lockedEventId: null,
+      lockedEventName: null,
+      authMethod: 'GOOGLE',
+      issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
+    },
+  };
+}
+
 /**
  * Client-side Firebase Google sign-in using signInWithPopup & GoogleAuthProvider.
  * Zero requests to /api/auth/...
@@ -190,46 +289,112 @@ export async function loginWithGoogleClient(): Promise<
 > {
   try {
     const credential = await signInWithPopup(auth, googleProvider);
-    const user = credential.user;
-    const token = await user.getIdToken();
-    const role = await resolveFirebaseUserRole(user);
-    if (!role) {
+    const session = await createGoogleAuthSession(credential.user);
+    if (!session) {
       await signOut(auth);
       return {
         ok: false,
         error: 'Kontot saknar en tilldelad roll för LIVE-Appen. Be en administratör bjuda in dig under Klubbadmin & Behörighet.',
       };
     }
-    const isOfficial = role.kind === 'OFFICIAL';
-
-    const session: StoredAuthSession = {
-      token,
-      user: {
-        sessionKind: isOfficial ? 'OFFICIAL' : 'ADMIN',
-        uid: user.uid,
-        displayName: user.displayName || user.email || 'Administratör',
-        email: user.email,
-        adminTier: role.adminTier,
-        officialRole: role.officialRole || 'ALL',
-        lockedEventId: null,
-        lockedEventName: null,
-        authMethod: 'GOOGLE',
-        issuedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
-      },
-    };
     setStoredAuthSession(session);
     return { ok: true, session };
   } catch (err: unknown) {
-    const code =
-      err && typeof err === 'object' && 'code' in err
-        ? String((err as { code: unknown }).code)
-        : '';
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Google-inloggning misslyckades.',
-      code,
+      error: getGoogleAuthErrorMessage(err, 'Google-inloggning misslyckades.'),
+      code: getGoogleAuthErrorCode(err),
     };
+  }
+}
+
+export async function loginWithGoogleRedirect(): Promise<
+  { ok: true } | { ok: false; error: string; code: string }
+> {
+  try {
+    if (typeof window === 'undefined') {
+      throw Object.assign(new Error('Redirect login requires a browser window.'), {
+        code: 'auth/operation-not-supported-in-this-environment',
+      });
+    }
+    window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, 'true');
+    await signInWithRedirect(auth, googleProvider);
+    return { ok: true };
+  } catch (err: unknown) {
+    try {
+      clearPendingGoogleRedirect();
+    } catch {
+      return {
+        ok: false,
+        error: `${getGoogleAuthErrorMessage(err, 'Google-inloggningen misslyckades.')} Redirectstatusen kunde inte rensas från webbläsaren.`,
+        code: getGoogleAuthErrorCode(err) || 'auth/web-storage-unsupported',
+      };
+    }
+    return {
+      ok: false,
+      error: getGoogleAuthErrorMessage(err, 'Google-inloggningen misslyckades.'),
+      code: getGoogleAuthErrorCode(err),
+    };
+  }
+}
+
+let redirectResultPromise: Promise<GoogleRedirectResult> | null = null;
+
+export function completeGoogleRedirectLogin(): Promise<GoogleRedirectResult> {
+  if (redirectResultPromise) return redirectResultPromise;
+
+  const resultPromise = readGoogleRedirectResult();
+  redirectResultPromise = resultPromise;
+  void resultPromise.then(
+    () => {
+      if (redirectResultPromise === resultPromise) redirectResultPromise = null;
+    },
+    () => {
+      if (redirectResultPromise === resultPromise) redirectResultPromise = null;
+    }
+  );
+  return resultPromise;
+}
+
+async function readGoogleRedirectResult(): Promise<GoogleRedirectResult> {
+  if (typeof window === 'undefined') return { status: 'none' };
+
+  let redirectWasPending = false;
+  try {
+    redirectWasPending =
+      window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === 'true';
+  } catch (err: unknown) {
+    return {
+      status: 'error',
+      code: 'auth/web-storage-unsupported',
+      error: getGoogleAuthErrorMessage(
+        err,
+        'Webbläsaren kunde inte läsa redirectstatusen. Öppna PasserSI i en vanlig webbläsare.'
+      ),
+    };
+  }
+
+  try {
+    const result = await getRedirectResult(auth);
+    clearPendingGoogleRedirect();
+    if (result) return { status: 'success' };
+    if (redirectWasPending) {
+      return redirectError(Object.assign(new Error('Redirect result missing.'), {
+        code: 'auth/redirect-result-missing',
+      }));
+    }
+    return { status: 'none' };
+  } catch (err: unknown) {
+    try {
+      clearPendingGoogleRedirect();
+    } catch {
+      return {
+        status: 'error',
+        code: getGoogleAuthErrorCode(err) || 'auth/web-storage-unsupported',
+        error: `${getGoogleAuthErrorMessage(err, 'Google-inloggningen misslyckades.')} Redirectstatusen kunde inte rensas från webbläsaren.`,
+      };
+    }
+    return redirectError(err);
   }
 }
 

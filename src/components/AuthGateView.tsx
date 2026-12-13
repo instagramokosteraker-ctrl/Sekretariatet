@@ -9,8 +9,11 @@ import {
 import type { ClubSettings, EventLifecycleStatus } from '../types/sportident';
 import { prewarmGooglePopupAuth } from '../firebase';
 import {
+  getGoogleAuthErrorMessage,
   loginWithGoogleClient,
+  loginWithGoogleRedirect,
   type StoredAuthSession,
+  type GoogleRedirectError,
 } from '../services/authClient';
 import { applyClubThemeToDocument } from '../utils/clubTheme';
 
@@ -29,6 +32,8 @@ interface AuthGateViewProps {
   preferredPublicShortCode?: string | null;
   competitions?: GateCompetitionItem[];
   clubSettings?: ClubSettings;
+  googleRedirectError: GoogleRedirectError | null;
+  onDismissGoogleRedirectError: () => void;
   onAuthenticated: (session: StoredAuthSession) => void;
   onOpenPublicPortal: (shortCode: string | null) => void;
 }
@@ -61,6 +66,8 @@ export function AuthGateView({
   preferredPublicShortCode,
   competitions = DEFAULT_DEMO_COMPETITIONS,
   clubSettings,
+  googleRedirectError,
+  onDismissGoogleRedirectError,
   onAuthenticated,
   onOpenPublicPortal,
 }: AuthGateViewProps) {
@@ -102,6 +109,7 @@ export function AuthGateView({
 
   const handleGoogleSignIn = async () => {
     setGoogleBusy(true);
+    onDismissGoogleRedirectError();
     setAdminError(null);
     setAdminErrorCode(null);
     try {
@@ -116,7 +124,29 @@ export function AuthGateView({
       const code = extractFirebaseErrorCode(err);
       setAdminErrorCode(code || null);
       setAdminError(
-        err instanceof Error ? err.message : 'Google-inloggningen misslyckades.'
+        getGoogleAuthErrorMessage(err, 'Google-inloggningen misslyckades.')
+      );
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setGoogleBusy(true);
+    onDismissGoogleRedirectError();
+    setAdminError(null);
+    setAdminErrorCode(null);
+    try {
+      const result = await loginWithGoogleRedirect();
+      if (!result.ok) {
+        setAdminErrorCode(result.code);
+        setAdminError(result.error);
+      }
+    } catch (err: unknown) {
+      const code = extractFirebaseErrorCode(err);
+      setAdminErrorCode(code || null);
+      setAdminError(
+        getGoogleAuthErrorMessage(err, 'Google-inloggningen misslyckades.')
       );
     } finally {
       setGoogleBusy(false);
@@ -219,6 +249,18 @@ export function AuthGateView({
                   <span>{googleBusy ? 'Loggar in...' : 'Logga in med Google'}</span>
                 </button>
 
+                <button
+                  type="button"
+                  disabled={googleBusy}
+                  onClick={() => void handleGoogleRedirectSignIn()}
+                  className="w-full px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors disabled:opacity-60"
+                >
+                  Fortsätt med Google i samma flik
+                </button>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Om Google visar att webbläsaren inte stöds kan inloggningen inte fortsätta här. Använd då en webbläsare som Google tillåter.
+                </p>
+
                 {adminError && (
                   <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-xl text-xs text-red-700 dark:text-red-300">
                     <p className="font-semibold">{adminError}</p>
@@ -233,6 +275,22 @@ export function AuthGateView({
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     )}
+                  </div>
+                )}
+
+                {googleRedirectError && (
+                  <div
+                    role="alert"
+                    className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-xl text-xs text-red-700 dark:text-red-300"
+                  >
+                    <p className="font-semibold">{googleRedirectError.error}</p>
+                    <button
+                      type="button"
+                      onClick={onDismissGoogleRedirectError}
+                      className="mt-1.5 underline"
+                    >
+                      Stäng
+                    </button>
                   </div>
                 )}
               </div>
