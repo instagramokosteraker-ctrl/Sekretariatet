@@ -6,6 +6,10 @@
   },
   "rewrites": [
     {
+      "source": "/__/auth/:path*",
+      "destination": "https://ai-studio-applet-webapp-72c01.firebaseapp.com/__/auth/:path*"
+    },
+    {
       "source": "/api/eventor/import-event",
       "destination": "/api"
     },
@@ -16,6 +20,21 @@
     {
       "source": "/((?!api(?:/|$)).*)",
       "destination": "/"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/__/auth/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Vercel-CDN-Cache-Control",
+          "value": "no-store"
+        }
+      ]
     }
   ]
 }
